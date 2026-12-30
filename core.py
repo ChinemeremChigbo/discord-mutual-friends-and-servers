@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import logging
 import os
 import sys
 import time
-from typing import Iterable, Optional
+from collections import Counter
+from typing import Callable, Iterable, Optional
 
 import discord
 
-DEFAULT_OUTPUT_DIR = "output"
+from output_paths import DEFAULT_OUTPUT_DIR, SERVER_INFO, default_output_path, normalize_output_path
 
 
 def resource_path(relative_path: str) -> str:
@@ -22,48 +22,6 @@ def resource_path(relative_path: str) -> str:
     except Exception:
         base_path = os.path.abspath(".")
     return os.path.join(base_path, relative_path)
-
-
-def default_output_path() -> str:
-    return os.path.join(os.path.dirname(os.path.realpath(__file__)), DEFAULT_OUTPUT_DIR)
-
-
-def normalize_output_path(path: Optional[str]) -> str:
-    if not path:
-        path = default_output_path()
-    return os.path.abspath(os.path.expanduser(path))
-
-
-def _resolve_intents_class():
-    intents_cls = getattr(discord, "Intents", None)
-    if intents_cls is not None:
-        return intents_cls
-    try:
-        from discord import flags  # type: ignore
-    except Exception:
-        return None
-    return getattr(flags, "Intents", None)
-
-
-def build_intents():
-    intents_cls = _resolve_intents_class()
-    if intents_cls is None:
-        return None
-    intents = intents_cls.default()
-    if hasattr(intents, "guilds"):
-        intents.guilds = True
-    if hasattr(intents, "members"):
-        intents.members = True
-    if hasattr(intents, "presences"):
-        intents.presences = True
-    return intents
-
-
-def _client_supports_intents() -> bool:
-    try:
-        return "intents" in inspect.signature(discord.Client.__init__).parameters
-    except Exception:
-        return False
 
 
 class MyClient(discord.Client):
@@ -80,13 +38,9 @@ class MyClient(discord.Client):
         period_max_members: int,
         pause_duration: int,
         member_fetch_timeout: Optional[float] = None,
-        intents: Optional[object] = None,
+        report_progress: Optional[Callable[..., None]] = None,
     ) -> None:
-        resolved_intents = intents or build_intents()
-        if _client_supports_intents() and resolved_intents is not None:
-            super().__init__(intents=resolved_intents)
-        else:
-            super().__init__()
+        super().__init__()
         self.sleep_time = sleep_time
         self.output_verbosity = output_verbosity
         self.print_info = print_info
@@ -100,8 +54,26 @@ class MyClient(discord.Client):
         self.member_fetch_timeout = (
             member_fetch_timeout if member_fetch_timeout and member_fetch_timeout > 0 else None
         )
+        self.report_progress = report_progress or (lambda *args, **kwargs: None)
+        self.scan_started = False
+        self.scan_error: Optional[Exception] = None
+        self.server_info: dict = {}
+        self.skipped_profiles = 0
 
     async def on_ready(self) -> None:
+        # Discord sends READY again when a dropped session can't resume. Scan only once.
+        if self.scan_started:
+            return
+        self.scan_started = True
+        try:
+            await self.scan()
+        except Exception as error:
+            # The library only logs event errors, which would leave the client connected forever.
+            self.scan_error = error
+        finally:
+            await self.close()
+
+    async def scan(self) -> None:
         logging.info("Client ready as %s", self.user)
         if self.include_servers:
             logging.info(
@@ -140,6 +112,7 @@ class MyClient(discord.Client):
             self.pause_duration,
             self.member_fetch_timeout,
         )
+        self.server_info = server_info
         friends = self.get_friends(server_info)
         mutual_friends = self.get_mutual_friends(server_info, self.output_verbosity)
         mutual_servers = self.get_mutual_servers(server_info, self.output_verbosity)
@@ -151,8 +124,6 @@ class MyClient(discord.Client):
             self.write_data_to_json(
                 server_info, friends, mutual_friends, mutual_servers, self.output_path
             )
-
-        await self.close()
 
     def get_friend_ids(self, client: discord.Client) -> set:
         friend_ids = set()
@@ -258,7 +229,7 @@ class MyClient(discord.Client):
     ) -> None:
         resolved_output_path = normalize_output_path(output_path)
         os.makedirs(resolved_output_path, exist_ok=True)
-        with open(os.path.join(resolved_output_path, "server_info.json"), "w") as f:
+        with open(os.path.join(resolved_output_path, SERVER_INFO), "w") as f:
             json.dump(server_info, f, indent=4)
         with open(os.path.join(resolved_output_path, "friends.json"), "w") as f:
             json.dump(friends, f, indent=4)
@@ -303,7 +274,7 @@ class MyClient(discord.Client):
                     return await fetch_members_with_retry(server, channels)
                 logging.error(f"Failed to fetch members: {e}")
                 return set()
-            except RuntimeError as e:
+            except (RuntimeError, discord.ClientException) as e:
                 logging.warning(f"Cannot fetch members for {server.name}: {e}")
                 return set()
 
@@ -318,16 +289,39 @@ class MyClient(discord.Client):
         specific_server_count = 0
         matched_servers = set()
         seen_servers = set()
+        # Results are keyed by name, so servers sharing one need their ID to stay separate.
+        name_counts = Counter(user_server.name for user_server in user_servers)
+        labels = {
+            user_server.id: user_server.name
+            if name_counts[user_server.name] == 1
+            else f"{user_server.name} ({user_server.id})"
+            for user_server in user_servers
+        }
+        total_servers = (
+            sum(
+                1
+                for user_server in user_servers
+                if include_servers & {user_server.name, str(user_server.id)}
+            )
+            if include_servers
+            else servers_count
+        )
 
         for server_idx, user_server in enumerate(user_servers):
-            server = client.get_guild(user_server.id)
-            server_name = server.name
+            server_name = labels[user_server.id]
             seen_servers.add(server_name)
             if include_servers:
-                if server_name not in include_servers:
+                matches = include_servers & {user_server.name, str(user_server.id)}
+                if not matches:
                     continue
-                matched_servers.add(server_name)
+                matched_servers |= matches
                 specific_server_count += 1
+            servers_done = specific_server_count - 1 if include_servers else server_idx
+            server = client.get_guild(user_server.id)
+            if server is None:
+                logging.warning("Server %s is unavailable. Skipping.", server_name)
+                continue
+            self.report_progress(server_name, servers_done, total_servers, 0)
             logging.info(
                 "Fetching members for server %s (%s/%s)",
                 server_name,
@@ -335,11 +329,15 @@ class MyClient(discord.Client):
                 servers_count,
             )
 
-            if include_channels:
-                channels = [
-                    discord.utils.get(server.channels, name=channel)
-                    for channel in include_channels
-                ]
+            channels = [
+                channel for channel in server.channels if channel.name in include_channels
+            ]
+            if include_channels and not channels:
+                logging.warning(
+                    "None of the requested channels exist in %s. Using all members.",
+                    server_name,
+                )
+            if channels:
                 logging.info(
                     "Starting fetch_members for %s with channels filter (%s)",
                     server_name,
@@ -446,6 +444,13 @@ class MyClient(discord.Client):
                             member_idx + 1,
                             selected_server_member_count,
                         )
+                    self.report_progress(
+                        server_name,
+                        servers_done,
+                        total_servers,
+                        member_idx,
+                        of=selected_server_member_count,
+                    )
                     if member.id == client.user.id:
                         continue
 
@@ -460,12 +465,14 @@ class MyClient(discord.Client):
                             seen_members[member_name]["mutual_friends"]
                         )
 
-                        server_info[server_name][member_name]["mutual_servers"] = (
-                            seen_members[member_name]["mutual_servers"]
-                        )
+                        server_info[server_name][member_name]["mutual_servers"] = [
+                            name
+                            for name in seen_members[member_name]["mutual_servers"]
+                            if name != server_name
+                        ]
                         continue
-                    seen_members[member_name] = dict()
 
+                    member_profile = None
                     try:
                         member_profile = await server.fetch_member_profile(
                             member.id,
@@ -476,28 +483,33 @@ class MyClient(discord.Client):
                         logging.warning(
                             "Member %s not found or invalid. Skipping.", member_name
                         )
-                        continue
                     except discord.errors.HTTPException as e:
                         logging.warning(
                             "HTTP error fetching profile for %s: %s. Skipping.",
                             member_name,
                             e,
                         )
-                        continue
                     except Exception as e:
                         logging.error(
                             "Unexpected error fetching profile for %s: %s.",
                             member_name,
                             e,
                         )
+
+                    if member_profile is None:
+                        self.skipped_profiles += 1
+                        # Keep the delay after a rejected request too.
+                        await asyncio.sleep(sleep_time)
                         continue
 
                     server_info[server_name][member_name] = dict()
+                    # Remember only profiles that loaded, so a failed one is retried elsewhere.
+                    seen_members[member_name] = dict()
 
                     mutual_friend_names = []
                     mutual_server_names = []
-                    mutual_friends = member_profile.mutual_friends
-                    mutual_servers = member_profile.mutual_guilds
+                    mutual_friends = member_profile.mutual_friends or []
+                    mutual_servers = member_profile.mutual_guilds or []
 
                     if member.id in friend_ids:
                         server_info[server_name][member_name]["is_friend"] = True
@@ -516,12 +528,13 @@ class MyClient(discord.Client):
                     seen_members[member_name]["mutual_friends"] = mutual_friend_names
 
                     for mutual_server in mutual_servers:
-                        if mutual_server.id != server.id:
-                            mutual_server_names.append(mutual_server.guild.name)
+                        mutual_server_names.append(
+                            labels.get(mutual_server.id) or mutual_server.guild.name
+                        )
 
-                    server_info[server_name][member_name]["mutual_servers"] = (
-                        mutual_server_names
-                    )
+                    server_info[server_name][member_name]["mutual_servers"] = [
+                        name for name in mutual_server_names if name != server_name
+                    ]
 
                     seen_members[member_name]["mutual_servers"] = mutual_server_names
 
@@ -529,6 +542,14 @@ class MyClient(discord.Client):
 
                 if end_idx < selected_server_member_count and pause_duration > 0:
                     logging.info("Pausing for %s seconds...", pause_duration)
+                    self.report_progress(
+                        server_name,
+                        servers_done,
+                        total_servers,
+                        end_idx,
+                        of=selected_server_member_count,
+                        pause=pause_duration,
+                    )
                     await asyncio.sleep(pause_duration)
 
         unmatched_servers = include_servers.difference(matched_servers)
@@ -546,3 +567,5 @@ def run_client(*, token: str, **kwargs) -> None:
         raise ValueError("Discord token is required.")
     client = MyClient(**kwargs)
     client.run(token)
+    if client.scan_error:
+        raise client.scan_error
