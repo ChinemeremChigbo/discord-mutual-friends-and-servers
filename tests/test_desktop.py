@@ -1,0 +1,92 @@
+import argparse
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from gui import Desktop, startup_files
+from main import main
+
+
+class StorageTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.api = Desktop(self.folder / "app")
+
+    def test_explicit_save_restore_and_delete(self):
+        self.assertIsNone(self.api.initial_file())
+        self.assertFalse((self.folder / "app").exists())
+        key = self.api.save_snapshot("One 🐳", '{"data":{}}')
+        self.api.save_snapshot("Two", '{"data":{"version":1}}')
+        reopened = Desktop(self.folder / "app")
+        self.assertEqual([r["name"] for r in reopened.list_snapshots()], ["Two", "One 🐳"])
+        self.assertEqual(reopened.load_snapshot(key), '{"data":{}}')
+        reopened.delete_snapshot(key)
+        with self.assertRaises(ValueError):
+            reopened.load_snapshot(key)
+        self.assertEqual(len(reopened.list_snapshots()), 1)
+
+    def test_explicit_startup_file(self):
+        path = self.folder / "test.json"
+        path.write_text('{"version":1}', encoding="utf-8-sig")
+        self.assertEqual(Desktop(self.folder, path).initial_file(), '{"version":1}')
+
+    def test_default_discord_output_and_demo_fallback(self):
+        args = argparse.Namespace(output_path=None, file=None, demo=False)
+        path = self.folder / "server_info.json"
+        with patch("gui.default_output_path", return_value=str(self.folder)):
+            self.assertEqual(startup_files(args), (None, self.folder))
+            path.write_text('{"Guild": {}}')
+            self.assertEqual(startup_files(args), (path, self.folder))
+            with patch.object(sys, "frozen", True, create=True):
+                self.assertEqual(startup_files(args), (None, None))
+            args.demo = True
+            self.assertEqual(startup_files(args), (None, self.folder))
+            args.demo = False
+            args.file = self.folder / "example.json"
+            self.assertEqual(startup_files(args), (args.file, self.folder))
+
+    def test_custom_output_is_reread_and_size_limited(self):
+        args = argparse.Namespace(output_path=str(self.folder), file=None, demo=False)
+        api = Desktop(self.folder / "app", *startup_files(args))
+        path = self.folder / "server_info.json"
+        with self.assertRaisesRegex(ValueError, "server_info.json"):
+            api.initial_file()
+        path.write_text('{"First": {}}', encoding="utf-8-sig")
+        self.assertEqual(api.initial_file(), '{"First": {}}')
+        path.write_text('{"Second": {}}')
+        self.assertEqual(api.discord_output(), '{"Second": {}}')
+        with patch("gui.MAX_BYTES", 5), self.assertRaises(ValueError):
+            api.discord_output()
+
+    def test_native_folder_selection_and_cancel(self):
+        webview = Mock()
+        window = Mock()
+        webview.windows = [window]
+        window.create_file_dialog.side_effect = [(str(self.folder),), None]
+        (self.folder / "server_info.json").write_text('{"Club": {}}')
+        with patch.dict(sys.modules, webview=webview):
+            self.assertIsNone(self.api.discord_folder())
+            self.assertEqual(self.api.discord_folder(True), self.folder.name)
+            self.assertIsNone(self.api.discord_folder(True))
+            self.assertEqual(self.api.discord_output(), '{"Club": {}}')
+
+    def test_view_command_skips_discord_and_credentials(self):
+        with (
+            patch.dict(sys.modules, core=None, get_token=None, dotenv=None),
+            patch.object(sys, "argv", ["main.py", "--view", "-o", str(self.folder)]),
+            patch("gui.main") as viewer,
+        ):
+            main()
+            viewer.assert_called_once_with(["-o", str(self.folder)])
+
+    def test_invalid_payload(self):
+        with self.assertRaises(ValueError):
+            self.api.save_snapshot("", "{}")
+        with self.assertRaises(ValueError):
+            self.api.save_snapshot("name", "null")
+        with self.assertRaises(ValueError):
+            self.api.save_snapshot("name", "no JSON")

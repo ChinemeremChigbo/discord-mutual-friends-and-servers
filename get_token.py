@@ -1,16 +1,22 @@
 import time
 
 from selenium import webdriver
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
-import tkinter as tk
-from tkinter import ttk
-
 import subprocess
 import sys
 import os
+
+LOGIN_URL = "https://discord.com/login"
+# A fresh chunk ID each time, because webpack runs the callback only for chunks it hasn't seen.
+READ_TOKEN = (
+    "(webpackChunkdiscord_app.push([[Symbol()],{},e=>{m=[];for(let c in e.c)m.push(e.c[c])}]),m)"
+    ".find(m=>m?.exports?.default?.getToken!==void 0).exports.default.getToken()"
+)
+
 
 def resource_path(relative_path):
     """Get absolute path to resource, works for dev and for PyInstaller"""
@@ -21,7 +27,38 @@ def resource_path(relative_path):
         base_path = os.path.abspath(".")
     return os.path.join(base_path, relative_path)
 
+def sign_in_token(check_cancel=lambda: None, attempts=30):
+    """Open Discord's login page in Chrome and wait for the user to sign in there.
+
+    The desktop app uses this. It handles two-factor prompts, and the password is
+    typed only into Discord's own page.
+    """
+    try:
+        driver = webdriver.Chrome()
+    except WebDriverException as exc:
+        raise ValueError("Could not start Chrome. Install it or paste a token instead.") from exc
+    try:
+        driver.get(LOGIN_URL)
+        while attempts:
+            check_cancel()
+            if "/channels/" in driver.current_url:
+                attempts -= 1
+                token = driver.execute_script("try{return " + READ_TOKEN + "}catch{return null}")
+                if token:
+                    return token
+            time.sleep(1)
+    except WebDriverException as exc:
+        raise ValueError("Chrome closed before sign-in finished. Try again.") from exc
+    finally:
+        driver.quit()
+    raise ValueError("Signed in, but could not read the token. Paste it instead.")
+
+
 def get_username_password():
+    # The desktop app imports this module without Tk.
+    import tkinter as tk
+    from tkinter import ttk
+
     def center_window(root, width=350, height=475):
         # Get screen width and height
         screen_width = root.winfo_screenwidth()
@@ -165,7 +202,7 @@ def get_token():
     # Initialize the Chrome driver with the options
     driver = webdriver.Chrome(options=chrome_options)
 
-    driver.get("https://discord.com/login")
+    driver.get(LOGIN_URL)
     time.sleep(3)
 
     username_input = driver.find_element(By.NAME, "email")
@@ -181,9 +218,7 @@ def get_token():
 
     try:
         # Trigger the JavaScript command that opens the alert
-        driver.execute_script(
-            "alert((webpackChunkdiscord_app.push([[''],{},e=>{m=[];for(let c in e.c)m.push(e.c[c])}]),m).find(m=>m?.exports?.default?.getToken!==void 0).exports.default.getToken())"
-        )
+        driver.execute_script("alert(" + READ_TOKEN + ")")
 
         # Wait for the alert to be present
         WebDriverWait(driver, 10).until(EC.alert_is_present())

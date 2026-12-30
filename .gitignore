@@ -29,6 +29,15 @@ pip-delete-this-directory.txt
 
 # JSON
 *.json
+!package.json
+!package-lock.json
+!tsconfig.json
+!examples/*.json
+node_modules/
+test-results/
+playwright-report/
+.venv-*/
+*.sqlite3
 
 # pyenv
 .python-version

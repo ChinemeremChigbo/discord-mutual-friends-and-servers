@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs><linearGradient id="violet" x2="0.9" y2="1"><stop stop-color="#9978ff"/><stop offset="1" stop-color="#6242d9"/></linearGradient></defs>
+  <rect width="128" height="128" rx="35" fill="url(#violet)"/>
+  <g fill="none" stroke="white" stroke-width="10" transform="rotate(-32 64 64)">
+    <circle cx="46" cy="64" r="26"/><circle cx="82" cy="64" r="26"/>
+  </g>
+</svg>

@@ -3,10 +3,7 @@ import logging
 import os
 import sys
 
-from dotenv import load_dotenv
-
-from core import run_client
-from get_token import get_token
+from output_paths import default_output_path
 
 
 def check_positive_float(original_value):
@@ -29,7 +26,23 @@ def check_nonnegative_float(original_value):
     return value
 
 
+def boolean(value):
+    if value.lower() not in ("true", "false"):
+        raise argparse.ArgumentTypeError("Use True or False.")
+    return value.lower() == "true"
+
+
 def add_arguments(parser: argparse.ArgumentParser, output_path: str) -> None:
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--report", action="store_true",
+        help="List friends and mutuals from an existing server_info.json offline.",
+    )
+    mode.add_argument(
+        "--view",
+        action="store_true",
+        help="Open saved member lists in the desktop app offline.",
+    )
     parser.add_argument(
         "-s",
         "--sleep_time",
@@ -67,6 +80,7 @@ def add_arguments(parser: argparse.ArgumentParser, output_path: str) -> None:
     parser.add_argument(
         "-p",
         "--print_info",
+        type=boolean,
         default=True,
         help=(
             "If true, the server info, mutual friends, and mutual servers are printed to "
@@ -77,10 +91,10 @@ def add_arguments(parser: argparse.ArgumentParser, output_path: str) -> None:
     parser.add_argument(
         "-j",
         "--write_to_json",
-        default=True,
+        type=boolean,
         help=(
             "If true, the server info, mutual friends, and mutual servers are written to "
-            "json files. Example --write_to_json False, default=True"
+            "json files. Defaults to False for --report and True otherwise."
         ),
     )
 
@@ -159,14 +173,32 @@ def add_arguments(parser: argparse.ArgumentParser, output_path: str) -> None:
 
 
 def main() -> None:
-    output_path = os.path.dirname(os.path.realpath(__file__)) + "/output/"
-    os.makedirs(os.path.dirname(output_path), exist_ok=True)
-
     parser = argparse.ArgumentParser()
-    add_arguments(parser, output_path)
+    add_arguments(parser, default_output_path())
     args = parser.parse_args()
 
+    if args.report:
+        from member_reports import run_reports
+
+        try:
+            run_reports(args)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
+        return
+
+    if args.view:
+        from gui import main as view_main
+
+        view_main(["-o", args.output_path])
+        return
+
+    from dotenv import load_dotenv
+
+    from core import run_client
+
     if args.get_token:
+        from get_token import get_token
+
         token = get_token()
     else:
         key = "TOKEN"
@@ -182,7 +214,7 @@ def main() -> None:
         sleep_time=args.sleep_time,
         output_verbosity=args.output_verbosity,
         print_info=args.print_info,
-        write_to_json=args.write_to_json,
+        write_to_json=True if args.write_to_json is None else args.write_to_json,
         output_path=args.output_path,
         include_servers=args.include_servers,
         include_channels=args.include_channels,

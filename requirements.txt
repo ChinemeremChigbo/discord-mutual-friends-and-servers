@@ -1,5 +1,5 @@
+pywebview==6.2.1
+# Account scans in the app and in main.py
 discord.py-self==2.1.0
 python-dotenv==1.2.1
-pywebview==4.4.1
 selenium==4.40.0
-tk==0.1.0
