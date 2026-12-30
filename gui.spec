@@ -1,44 +1,26 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
+from pathlib import Path
+from PyInstaller.compat import is_darwin
 
-
-a = Analysis(
-    ['gui.py'],
-    pathex=[],
-    binaries=[],
-    datas=[('icon.png', '.'), ('icon.ico', '.')],
-    hiddenimports=[],
-    hookspath=[],
-    hooksconfig={},
-    runtime_hooks=[],
-    excludes=[],
-    noarchive=False,
+root = Path(SPECPATH)
+icon = str(root / "build/mutuals.png")
+identity = os.environ.get("MAC_SIGN_IDENTITY") if is_darwin else None
+analysis = Analysis(
+    [str(root / "gui.py")],
+    datas=[(str(root / "build/ui"), "ui")],
+    excludes=["tkinter"],
 )
-pyz = PYZ(a.pure)
-
+pyz = PYZ(analysis.pure)
 exe = EXE(
-    pyz,
-    a.scripts,
-    a.binaries,
-    a.datas,
-    [],
-    name='gui',
-    debug=False,
-    bootloader_ignore_signals=False,
-    strip=False,
-    upx=True,
-    upx_exclude=[],
-    runtime_tmpdir=None,
-    console=False,
-    disable_windowed_traceback=False,
-    argv_emulation=False,
-    target_arch=None,
-    codesign_identity=None,
-    entitlements_file=None,
-    icon=['icon.ico'],
+    pyz, analysis.scripts, [], exclude_binaries=True,
+    name="Mutuals", console=False, icon=icon, upx=False,
+    codesign_identity=identity,
 )
-app = BUNDLE(
-    exe,
-    name='gui.app',
-    icon='icon.ico',
-    bundle_identifier=None,
-)
+folder = COLLECT(exe, analysis.binaries, analysis.datas, name="Mutuals", upx=False)
+if is_darwin:
+    app = BUNDLE(
+        folder, name="Mutuals.app", icon=icon,
+        bundle_identifier="io.github.chinemeremchigbo.mutuals",
+        info_plist={"NSHighResolutionCapable": True, "CFBundleShortVersionString": os.getenv("APP_VERSION","0.1.0")},
+    )

@@ -1,205 +1,200 @@
-import time
+"""Sign in on Discord's own page in Chrome and read the account's token.
 
-from selenium import webdriver
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import WebDriverWait
-from selenium.webdriver.support import expected_conditions as EC
-
-import tkinter as tk
-from tkinter import ttk
-
+It has to be Chrome: the Discord library also presents itself as Chrome, and Discord ends a session
+within seconds if it starts in another browser. Edge and a Mac's built-in web view both failed. Chrome
+runs with a temporary profile, deleted when it closes. The password goes only to Discord's page.
+"""
+import json
+import os
+import shutil
 import subprocess
 import sys
-import os
+import tempfile
+import time
+from contextlib import contextmanager, suppress
 
-def resource_path(relative_path):
-    """Get absolute path to resource, works for dev and for PyInstaller"""
+from account_collection import ChromeMissing, TokenNeeded, TokenRefused
+
+LOGIN_URL = "https://discord.com/login"
+
+# Discord's page has several webpack runtimes and each one calls back, so gather the modules of all
+# of them. Some modules answer to any name, so accept only a value that looks like a token.
+READ_TOKEN = r"""return (function () {
+  if (location.origin !== "https://discord.com") return {};
+  const answer = { signedIn: location.pathname.startsWith("/channels/") };
+  const modules = [];
+  try {
+    webpackChunkdiscord_app.push([[Symbol()], {}, (runtime) => {
+      for (const id in runtime.c) modules.push(runtime.c[id]);
+    }]);
+  } catch { return answer; }
+  for (const module of modules) {
+    try {
+      for (const item of Object.values(module.exports)) {
+        try {
+          const value = item.getToken();
+          if (typeof value === "string" && /^(mfa\.[\w-]{20,}|[\w-]{18,}\.[\w-]{5,}\.[\w-]{25,})$/.test(value))
+            return { ...answer, token: value };
+        } catch {}
+      }
+    } catch {}
+  }
+  return answer;
+})()"""
+
+
+def _quiet():
+    # Without this, Windows shows a console window for each program.
+    return 0x08000000 if sys.platform == "win32" else 0
+
+
+def _download(folder, check_cancel):
+    """Put the current Chrome and its driver in a folder and return their paths."""
+    from selenium.webdriver.common.selenium_manager import SeleniumManager
+
+    # Selenium's own downloader. Running it here, not through Selenium, lets Cancel stop it.
+    find = getattr(SeleniumManager, "_get_binary", None) or SeleniumManager.get_binary
+    # _open forbids downloads for the whole process, but the user has agreed to this one.
+    env = {**os.environ, "SE_AVOID_STATS": "true"}
+    env.pop("SE_AVOID_BROWSER_DOWNLOAD", None)
+    process = subprocess.Popen(
+        [str(find()), "--browser", "chrome", "--force-browser-download", "--cache-path", folder,
+         "--output", "json"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=_quiet(),
+        env=env,
+    )
     try:
-        # PyInstaller creates a temp folder and stores path in _MEIPASS
-        base_path = sys._MEIPASS
-    except Exception:
-        base_path = os.path.abspath(".")
-    return os.path.join(base_path, relative_path)
+        while process.poll() is None:
+            check_cancel()
+            time.sleep(0.25)
+        result = json.loads(process.stdout.read())["result"]
+        if process.returncode or not result["browser_path"]:
+            raise ValueError
+        return result["browser_path"], result["driver_path"]
+    except (ValueError, KeyError) as exc:
+        raise ValueError("Could not download Chrome. Check your network and disk space, then retry.") from exc
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        process.stdout.close()
 
-def get_username_password():
-    def center_window(root, width=350, height=475):
-        # Get screen width and height
-        screen_width = root.winfo_screenwidth()
-        screen_height = root.winfo_screenheight()
 
-        # Calculate position x, y
-        x = (screen_width / 2) - (width / 2)
-        y = (screen_height / 2) - (height / 2)
+def _open(browser=None, driver_path=None):
+    from selenium.common.exceptions import WebDriverException
+    from selenium.webdriver.chrome.options import Options
+    from selenium.webdriver.chrome.service import Service
+    from selenium.webdriver.chrome.webdriver import WebDriver
 
-        root.geometry("%dx%d+%d+%d" % (width, height, x, y))
+    # Selenium finds Chrome and its driver. Without Chrome it would download one unasked, so tell it not to.
+    os.environ["SE_AVOID_BROWSER_DOWNLOAD"] = "true"
+    os.environ.setdefault("SE_AVOID_STATS", "true")
+    options = Options()
+    if browser:
+        options.binary_location = browser
+    try:
+        driver = WebDriver(options=options, service=Service(driver_path, popen_kw={"creation_flags": _quiet()}))
+    except WebDriverException as exc:
+        if browser:
+            raise TokenNeeded("The downloaded Chrome could not open. Paste a token instead.") from exc
+        raise ChromeMissing("Could not open Chrome. Install or update it, or use a token.") from exc
+    try:
+        driver.set_script_timeout(5)
+        driver.get(LOGIN_URL)
+    except WebDriverException as exc:
+        _close(driver)
+        raise ValueError("Could not open Discord in Chrome. Check your network and retry.") from exc
+    return driver
 
-    def go_back():
-        # Adjust the path to gui.py if necessary using resource_path
-        ui_path = resource_path("gui.py")
-        # Run gui.py and close the current window
-        subprocess.Popen(["python", ui_path])
-        sys.exit()  # Exit the script
 
-    def submit():
-        # Retrieve entered values
-        username_var.set(username_entry.get())
-        password_var.set(password_entry.get())
-        # Signal the main loop to continue and close the window
-        root.destroy()
+@contextmanager
+def _chrome(download, check_cancel):
+    """Chrome on Discord's sign-in page. A downloaded copy is deleted afterwards."""
+    folder = tempfile.mkdtemp(prefix="mutuals-chrome-") if download else None
+    driver = None
+    try:
+        driver = _open(*_download(folder, check_cancel)) if download else _open()
+        yield driver
+    finally:
+        if driver:
+            _close(driver)
+        # Windows may hold on to the files for a moment after Chrome closes.
+        for _ in range(10):
+            if not folder or not os.path.exists(folder):
+                break
+            shutil.rmtree(folder, ignore_errors=True)
+            time.sleep(0.2)
 
-    # Initialize the main window
-    root = tk.Tk()
-    root.title("Get Token")
 
-    center_window(root)  # Set the size of the window
+def _close(driver):
+    # Chrome may already be gone.
+    with suppress(Exception):
+        driver.quit()
 
-    # Set minimum size
-    root.minsize(350, 475)
 
-    root.resizable(True, True)
+def _ask(driver):
+    """What the page answers, {} while it can't, or None once its window is closed."""
+    from selenium.common.exceptions import NoSuchWindowException, WebDriverException
 
-    if tk.TkVersion >= 8.6:
-        icon_path = resource_path("icon.png")  # Use resource_path to get the correct path
-        root.iconphoto(True, tk.PhotoImage(file=icon_path))  # For Linux and newer versions of Windows
-    else:
-        icon_path = resource_path("icon.ico")  # Use resource_path to get the correct path
-        root.iconbitmap(default=icon_path)  # For older versions of Windows
+    try:
+        return driver.execute_script(READ_TOKEN) or {}
+    except NoSuchWindowException:
+        return None
+    except WebDriverException:
+        # Either the page is loading or Chrome has quit.
+        with suppress(WebDriverException):
+            if driver.window_handles:
+                return {}
+        return None
 
-    # Apply lighter Discord theme colors
-    style = ttk.Style()
-    root.configure(bg="#2e2e2e")  # Discord-like background color
-    style.configure("TFrame", background="#2e2e2e")
-    style.configure(
-        "TLabel", foreground="#FFFFFF", background="#2e2e2e", font=("Helvetica", 12)
-    )
-    style.configure(
-        "TCheckbutton",
-        foreground="#FFFFFF",
-        background="#2e2e2e",
-        font=("Helvetica", 12),
-    )
-    style.configure(
-        "TButton", foreground="#000000", background="#4e4e4e", font=("Helvetica", 12)
-    )
 
-    # Main frame for content
-    main_frame = ttk.Frame(root)
-    main_frame.pack(expand=True, fill="both")
+def _settled_token(driver, check_cancel, attempts=20, hold=3):
+    """Wait for the account's token, and until it has stopped changing.
 
-    # Spacers for vertical centering
-    spacer_top = ttk.Frame(main_frame)
-    spacer_top.pack(side="top", fill="both", expand=True)
-    content_frame = ttk.Frame(main_frame)
-    content_frame.pack(pady=20)  # This frame holds the actual content
-    spacer_bottom = ttk.Frame(main_frame)
-    spacer_bottom.pack(side="bottom", fill="both", expand=True)
+    Discord can replace a new token while its page finishes signing in, which cancels the first.
+    """
+    token = None
+    since = 0.0
+    while attempts:
+        check_cancel()
+        time.sleep(0.5)
+        page = _ask(driver)
+        if page is None:
+            raise ValueError("Chrome closed before sign-in finished. Try again.")
+        if page.get("token") != token:
+            token, since = page.get("token"), time.monotonic()
+        # Outside a channel the page may still be loading, so give it longer.
+        if token and time.monotonic() - since >= (hold if page.get("signedIn") else 3 * hold):
+            return token
+        attempts -= bool(page.get("signedIn") and not token)
+    raise TokenNeeded("Signed in, but could not read the token. Paste it instead.")
 
-    # Variables to hold credentials
-    username_var = tk.StringVar()
-    password_var = tk.StringVar()
 
-    ttk.Label(
-        content_frame, text="Email:", background="#2e2e2e", foreground="#FFFFFF"
-    ).pack()
-    username_entry = ttk.Entry(
-        content_frame,
-        background="#3e3e3e",
-        foreground="#cccccc",
-        # insertbackground="#cccccc",
-        width=40,
-    )
-    username_entry.pack(pady=(5, 10), padx=5)
-
-    ttk.Label(
-        content_frame, text="Password:", background="#2e2e2e", foreground="#FFFFFF"
-    ).pack()
-    password_entry = ttk.Entry(
-        content_frame,
-        show="*",
-        background="#3e3e3e",
-        foreground="#cccccc",
-        # insertbackground="#cccccc",
-        width=40,
-    )
-    password_entry.pack(pady=(5, 10), padx=5)
-
-    style = ttk.Style()
-    style.configure("Custom.TButton", foreground="#FFFFFF", background="#2e2e2e")
-
-    submit_btn = ttk.Button(
-        content_frame,
-        text="Submit",
-        command=submit,
-        style="Custom.TButton",
-    )
-
-    submit_btn.pack()
-
-    # Add a "Back" button
-    back_btn = ttk.Button(
-        content_frame,
-        text="Back",
-        command=go_back,  # Bind the go_back function to the button
-        style="Custom.TButton",
-    )
-    back_btn.pack(pady=(0, 20))
-
-    root.mainloop()
-
-    # After the window is closed, check if the variables were set
-    if username_var.get() and password_var.get():
-        return username_var.get(), password_var.get()
-    else:
-        # If the function reaches this point without valid inputs,
-        # it means the user closed the window without entering credentials.
-        # You can handle this case as needed, for example:
-        print("No credentials entered. Exiting...")
-        exit()  # Exit the script
+def sign_in_with(use, check_cancel=lambda: None, download=False):
+    """Sign in and return (token, use(token)). Chrome stays open until Discord has accepted the token."""
+    with _chrome(download, check_cancel) as driver:
+        token = _settled_token(driver, check_cancel)
+        try:
+            return token, use(token)
+        except TokenRefused:
+            latest = _settled_token(driver, check_cancel)
+            if latest == token:
+                raise
+            return latest, use(latest)
 
 
 def get_token():
-    username, password = get_username_password()
-
-    chrome_options = webdriver.ChromeOptions()
-
-    # Initialize the Chrome driver with the options
-    driver = webdriver.Chrome(options=chrome_options)
-
-    driver.get("https://discord.com/login")
-    time.sleep(3)
-
-    username_input = driver.find_element(By.NAME, "email")
-    username_input.send_keys(username)
-
-    password_input = driver.find_element(By.NAME, "password")
-    password_input.send_keys(password)
-
-    # click login button
-    driver.find_element(By.CSS_SELECTOR, "[type=submit]").click()
-    time.sleep(15)
-    token = ""
+    """Sign in for main.py --get_token."""
+    def sign_in(download=False):
+        return sign_in_with(lambda token: None, download=download)[0]
 
     try:
-        # Trigger the JavaScript command that opens the alert
-        driver.execute_script(
-            "alert((webpackChunkdiscord_app.push([[''],{},e=>{m=[];for(let c in e.c)m.push(e.c[c])}]),m).find(m=>m?.exports?.default?.getToken!==void 0).exports.default.getToken())"
-        )
-
-        # Wait for the alert to be present
-        WebDriverWait(driver, 10).until(EC.alert_is_present())
-
-        # Switch to the alert
-        alert = driver.switch_to.alert
-
-        # Get the text from the alert
-        token = alert.text
-        
-
-        # You can now accept the alert to close it
-        alert.accept()
-
-    except Exception as e:
-        print("An error occurred: ", e)
-
-    driver.close()
-    return token
+        try:
+            return sign_in()
+        except ChromeMissing:
+            answer = input("Could not open Chrome. Download a temporary copy (about 220 MB)? [y/N] ")
+            if answer.strip().lower() not in ("y", "yes"):
+                raise
+            return sign_in(download=True)
+    except ValueError as error:
+        raise SystemExit(str(error)) from error

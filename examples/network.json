@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "people": [{"id":"101","name":"Mira"},{"id":"102","name":"Elio"},{"id":"103","name":"June"}],
+  "servers": [{"id":"10","name":"Board Games"},{"id":"20","name":"Movie Club"}],
+  "memberships": [["101","10"],["102","10"],["102","20"],["103","20"]],
+  "friendships": [["101","102"],["102","103"]]
+}

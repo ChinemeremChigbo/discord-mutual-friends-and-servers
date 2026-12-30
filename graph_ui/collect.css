@@ -1,0 +1,242 @@
+dialog:has(.collect) {
+  width: min(532px, 94vw);
+  max-height: 94vh;
+}
+.collect > ol,
+.collect > ol button,
+.collect > ol span,
+.collect-actions,
+.collect .guilds label {
+  display: flex;
+  align-items: center;
+}
+.collect > ol {
+  list-style: none;
+  gap: 16px;
+  margin: 0 0 22px;
+  padding: 12px 0;
+  border-block: 1px solid var(--border);
+}
+.collect > ol button {
+  color: var(--sub);
+  font-weight: 540;
+  font-size: 13px;
+  gap: 6px;
+  padding: 4px 10px 4px 4px;
+  margin: -4px;
+  border-radius: 20px;
+}
+.collect > ol button:enabled:hover {
+  background: var(--hover);
+  color: var(--violet);
+}
+.collect > ol button:disabled {
+  opacity: 0.65;
+}
+.collect > ol span {
+  border-radius: 50%;
+  background: var(--soft);
+  justify-content: center;
+  width: 23px;
+  height: 23px;
+}
+.collect > ol button[aria-current],
+.collect h3 svg,
+.collection-progress > svg {
+  color: var(--violet);
+}
+.collect > ol button[aria-current] span {
+  color: white;
+  background: #704add;
+}
+.collect form,
+.collect label,
+.collect small {
+  display: block;
+}
+.collect label {
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 14px;
+}
+.collect h3 {
+  font-size: 16px;
+}
+.collect p {
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.collect label input,
+.collect small {
+  margin-top: 5px;
+}
+.collect .collect-note {
+  padding: 12px;
+  background: var(--soft);
+  border-radius: 9px;
+}
+.collect-actions {
+  margin-top: 18px;
+  justify-content: space-between;
+}
+/* Pull the button left so its label lines up with the field and its hover fill has room. */
+.collect form > .text {
+  margin: 8px 0 0 -8px;
+}
+.scan-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0 14px;
+}
+.collect label.scan-save {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+.collect .scan-save input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  flex: none;
+  accent-color: var(--violet);
+}
+.guilds {
+  margin-top: 8px;
+  max-height: min(280px, 32vh);
+  overflow: auto;
+}
+.collect .guilds label {
+  gap: 12px;
+  margin: 0;
+  padding: 8px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.guilds label:hover {
+  background: var(--soft);
+}
+.collect .guilds input {
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: var(--violet);
+}
+.guilds small {
+  margin-top: 0;
+}
+.collect .size {
+  margin-left: auto;
+  white-space: nowrap;
+}
+.collect .scan-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  padding-block: 6px;
+  color: var(--ink);
+}
+.collect details {
+  margin-top: 6px;
+}
+.collect details ol {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 4px 0 12px;
+  padding-left: 20px;
+}
+.collect details li {
+  margin-bottom: 5px;
+}
+.collect details kbd {
+  margin: 0;
+}
+.collect details b {
+  font-weight: 620;
+}
+.collect details a {
+  color: var(--violet);
+}
+.collect details img {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.collection-progress {
+  text-align: center;
+  padding: 24px 4px;
+}
+.collection-progress > svg {
+  animation: collect-spin 1s linear infinite;
+}
+@keyframes collect-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.collection-progress h3 {
+  display: block;
+  overflow-wrap: anywhere;
+  margin: 16px 0;
+}
+.collection-progress button {
+  margin: 22px auto 0;
+}
+.collection-progress strong {
+  display: block;
+  margin-top: 12px;
+  font-weight: 620;
+}
+.collection-progress strong + p {
+  margin-top: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.collection-progress progress {
+  width: 85%;
+  accent-color: var(--violet);
+}
+.lists.roster {
+  grid-template-columns: 1fr;
+}
+@media (min-width: 801px) and (max-width: 980px) {
+  .report-header {
+    gap: 8px;
+  }
+  .report-header select {
+    width: 160px;
+  }
+  .member-search input {
+    width: 140px;
+  }
+}
+@media (max-height: 730px) {
+  .dialog-body:has(.collect) {
+    padding: 14px 20px;
+  }
+  .collect > ol {
+    margin-bottom: 12px;
+    padding: 7px 0;
+  }
+  .collect p,
+  .collect label,
+  .collect-actions {
+    margin: 8px 0;
+  }
+  .collect label input {
+    padding-block: 7px;
+  }
+  .collect .collect-note {
+    padding: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .collection-progress > svg {
+    animation: none;
+  }
+}

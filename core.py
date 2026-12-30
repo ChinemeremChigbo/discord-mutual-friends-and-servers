@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 import logging
 import os
 import sys
 import time
-from typing import Iterable, Optional
+from collections import Counter
+from typing import Callable, Iterable, Optional
 
+import aiohttp
 import discord
 
-DEFAULT_OUTPUT_DIR = "output"
+from output_paths import DEFAULT_OUTPUT_DIR, SERVER_INFO, default_output_path, normalize_output_path
+from pace import LimitListener, Pace
 
 
 def resource_path(relative_path: str) -> str:
@@ -24,49 +26,34 @@ def resource_path(relative_path: str) -> str:
     return os.path.join(base_path, relative_path)
 
 
-def default_output_path() -> str:
-    return os.path.join(os.path.dirname(os.path.realpath(__file__)), DEFAULT_OUTPUT_DIR)
+class MembersStalled(Exception):
+    """Discord stopped sending the members of a server."""
 
 
-def normalize_output_path(path: Optional[str]) -> str:
-    if not path:
-        path = default_output_path()
-    return os.path.abspath(os.path.expanduser(path))
+# Why a scan ended early when the connection closed for good.
+LOST = "Lost the connection to Discord."
+ENDED = ("Discord ended your session. Check your email and Discord for a security notice, "
+         "then get a new token from your browser.")
 
 
-def _resolve_intents_class():
-    intents_cls = getattr(discord, "Intents", None)
-    if intents_cls is not None:
-        return intents_cls
-    try:
-        from discord import flags  # type: ignore
-    except Exception:
-        return None
-    return getattr(flags, "Intents", None)
+def why_lost(error) -> str:
+    # Discord closes the connection with 4004 when the session is no longer valid.
+    return ENDED if getattr(error, "code", None) == 4004 else LOST
 
 
-def build_intents():
-    intents_cls = _resolve_intents_class()
-    if intents_cls is None:
-        return None
-    intents = intents_cls.default()
-    if hasattr(intents, "guilds"):
-        intents.guilds = True
-    if hasattr(intents, "members"):
-        intents.members = True
-    if hasattr(intents, "presences"):
-        intents.presences = True
-    return intents
-
-
-def _client_supports_intents() -> bool:
-    try:
-        return "intents" in inspect.signature(discord.Client.__init__).parameters
-    except Exception:
-        return False
+class ScanStopped(Exception):
+    """Discord gave a sign that going on could harm the account."""
 
 
 class MyClient(discord.Client):
+    # Stop waiting for a member list once nobody new has arrived for this many seconds.
+    STALL = 60
+    # The same, once Discord has said that we ask for member lists too often.
+    REFUSED = 5
+    TICK = 1
+    # Stop the scan after this many failed profiles in a row.
+    FAILURES = 5
+
     def __init__(
         self,
         sleep_time: float,
@@ -80,13 +67,9 @@ class MyClient(discord.Client):
         period_max_members: int,
         pause_duration: int,
         member_fetch_timeout: Optional[float] = None,
-        intents: Optional[object] = None,
+        report_progress: Optional[Callable[..., None]] = None,
     ) -> None:
-        resolved_intents = intents or build_intents()
-        if _client_supports_intents() and resolved_intents is not None:
-            super().__init__(intents=resolved_intents)
-        else:
-            super().__init__()
+        super().__init__()
         self.sleep_time = sleep_time
         self.output_verbosity = output_verbosity
         self.print_info = print_info
@@ -100,8 +83,32 @@ class MyClient(discord.Client):
         self.member_fetch_timeout = (
             member_fetch_timeout if member_fetch_timeout and member_fetch_timeout > 0 else None
         )
+        self.report_progress = report_progress or (lambda *args, **kwargs: None)
+        self.scan_started = False
+        self.scan_error: Optional[Exception] = None
+        self.server_info: dict = {}
+        self.skipped_profiles = 0
+        self.incomplete_servers: list = []
+        self.refused_at = float("-inf")
+        # Why the scan ended early, if it did. server_info then holds everyone read until then.
+        self.stopped: Optional[str] = None
+        self.failures = 0
+        self.pace = Pace(sleep_time, period_max_members, pause_duration)
 
     async def on_ready(self) -> None:
+        # Discord sends READY again when a dropped session can't resume. Scan only once.
+        if self.scan_started:
+            return
+        self.scan_started = True
+        try:
+            await self.scan()
+        except Exception as error:
+            # The library only logs event errors, which would leave the client connected forever.
+            self.scan_error = error
+        finally:
+            await self.close()
+
+    async def scan(self) -> None:
         logging.info("Client ready as %s", self.user)
         if self.include_servers:
             logging.info(
@@ -129,17 +136,28 @@ class MyClient(discord.Client):
         else:
             logging.info("Member fetch timeout disabled (will wait indefinitely)")
         friend_ids = self.get_friend_ids(self)
-        server_info = await self.get_server_info(
-            self,
-            friend_ids,
-            self.sleep_time,
-            self.include_servers,
-            self.include_channels,
-            self.max_members,
-            self.period_max_members,
-            self.pause_duration,
-            self.member_fetch_timeout,
-        )
+        try:
+            await self.get_server_info(
+                self,
+                friend_ids,
+                self.include_servers,
+                self.include_channels,
+                self.max_members,
+                self.member_fetch_timeout,
+            )
+        except ScanStopped as reason:
+            self.stopped = str(reason)
+        self.finish()
+
+    def finish(self) -> None:
+        """Print and save what was read."""
+        server_info = self.server_info
+        output_path = self.output_path
+        if self.stopped:
+            logging.warning("Scan stopped early. %s", self.stopped)
+            # Don't replace complete results with partial ones.
+            if os.path.exists(os.path.join(normalize_output_path(output_path), SERVER_INFO)):
+                output_path = os.path.join(normalize_output_path(output_path), "partial")
         friends = self.get_friends(server_info)
         mutual_friends = self.get_mutual_friends(server_info, self.output_verbosity)
         mutual_servers = self.get_mutual_servers(server_info, self.output_verbosity)
@@ -149,10 +167,8 @@ class MyClient(discord.Client):
 
         if self.write_to_json:
             self.write_data_to_json(
-                server_info, friends, mutual_friends, mutual_servers, self.output_path
+                server_info, friends, mutual_friends, mutual_servers, output_path
             )
-
-        await self.close()
 
     def get_friend_ids(self, client: discord.Client) -> set:
         friend_ids = set()
@@ -258,7 +274,7 @@ class MyClient(discord.Client):
     ) -> None:
         resolved_output_path = normalize_output_path(output_path)
         os.makedirs(resolved_output_path, exist_ok=True)
-        with open(os.path.join(resolved_output_path, "server_info.json"), "w") as f:
+        with open(os.path.join(resolved_output_path, SERVER_INFO), "w") as f:
             json.dump(server_info, f, indent=4)
         with open(os.path.join(resolved_output_path, "friends.json"), "w") as f:
             json.dump(friends, f, indent=4)
@@ -267,67 +283,201 @@ class MyClient(discord.Client):
         with open(os.path.join(resolved_output_path, "mutual_servers.json"), "w") as f:
             json.dump(mutual_servers, f, indent=4)
 
+    async def on_socket_event_type(self, event: str) -> None:
+        # The library ignores this reply, and would wait forever for the list it asked for.
+        if event == "RATE_LIMITED":
+            self.refused_at = time.monotonic()
+
+    async def wait_for_members(self, request, server, timeout: Optional[float], report):
+        """Wait for a member list for as long as new members keep arriving."""
+        started = arrived = time.monotonic()
+        found = 0
+        # The library itself may wait this long for one answer about a huge server.
+        patience = max(self.STALL, (server.member_count or 0) / 5000)
+        task = asyncio.ensure_future(request)
+        try:
+            found = len(server.members)
+            while not (await asyncio.wait({task}, timeout=self.TICK))[0]:
+                now = time.monotonic()
+                if len(server.members) > found:
+                    found, arrived = len(server.members), now
+                if self.refused_at >= started:
+                    patience = min(patience, self.REFUSED)
+                if now - arrived > patience or (timeout and now - started > timeout):
+                    raise MembersStalled(f"no new members for {now - arrived:.0f}s, {found} so far")
+                report(found=found, quiet=now - arrived)
+            return task.result()
+        finally:
+            if not task.cancel() and not task.cancelled():
+                task.exception()  # Mark it as seen, or asyncio logs it as forgotten.
+
+    async def list_members(self, server, label: str, channels, timeout: Optional[float], report) -> set:
+        """Everyone Discord will list in a server. Never waits forever, unlike the library."""
+        options = {"channels": channels} if channels else {}
+        members = set()
+        scrape = False
+        # The library lists many servers while it connects. Discord refuses to send a list twice in a row.
+        while not server.chunked:
+            try:
+                request = server.fetch_members(cache=True, force_scraping=scrape, **options)
+                members = set(await self.wait_for_members(
+                    request, server, timeout, lambda **details: report(retry=scrape, **details)))
+                break
+            except MembersStalled as e:
+                logging.warning("Discord stopped sending members of %s: %s", label, e)
+                if scrape:
+                    self.incomplete_servers.append(label)
+                    break
+                # Discord can ignore a request for the whole list, so read it like the member sidebar.
+                scrape = True
+            except discord.HTTPException as e:
+                if e.status != 429:
+                    logging.error("Failed to fetch members: %s", e)
+                    break
+                retry_after = int(e.response.headers.get("Retry-After", 1))
+                logging.warning("Rate limited. Retrying after %s seconds.", retry_after)
+                await asyncio.sleep(retry_after)
+            except (RuntimeError, discord.ClientException) as e:
+                logging.warning("Cannot fetch members for %s: %s", label, e)
+                if isinstance(e, discord.InvalidData):
+                    self.incomplete_servers.append(label)
+                break
+        members |= set(server.members)
+
+        # Ask again only if people are missing. After a stall, this would join the stuck request.
+        if not scrape and not server.chunked and len(members) < (server.member_count or 0) * 0.95:
+            try:
+                members |= set(await self.wait_for_members(server.chunk(), server, timeout, report) or [])
+            except (MembersStalled, RuntimeError, TypeError, discord.DiscordException) as e:
+                logging.info("chunk() failed for %s: %s", label, e)
+            members |= set(server.members)
+        return members
+
+    async def read_profile(self, server, member, label: str, report):
+        """Return (profile or None, whether a failure is worth another try), keeping to the pace."""
+        pace = self.pace
+        if pace.pause_due:
+            logging.info("Pausing for %s seconds...", pace.pause)
+            report(pause=pace.pause)
+            await asyncio.sleep(pace.pause)
+        report()
+
+        def limited(seconds):
+            pace.slow_down(seconds)
+            logging.warning("Asked to slow down after %s requests. Waiting %.0fs, then %.0fs between members.",
+                            pace.asked, seconds, pace.delay)
+            report(wait=seconds)
+
+        profile, retry, limits = None, False, pace.limits
+        started = time.monotonic()
+        try:
+            with LimitListener(limited):
+                profile = await server.fetch_member_profile(
+                    member.id, with_mutual_guilds=True, with_mutual_friends=True)
+            self.failures = 0
+        except (discord.NotFound, discord.InvalidData):
+            logging.warning("Member %s not found or invalid. Skipping.", label)
+            self.failures = 0
+        except discord.CaptchaRequired as e:
+            raise ScanStopped("Discord asked for a captcha. Open Discord and check your account "
+                              "before you scan again.") from e
+        except discord.HTTPException as e:
+            if e.status == 401:
+                raise ScanStopped(ENDED) from e
+            if e.status == 429:
+                raise ScanStopped("Discord keeps asking to slow down. Wait a while before you scan again.") from e
+            logging.warning("HTTP error fetching profile for %s: %s.", label, e)
+            retry = True
+        except Exception as e:
+            logging.error("Unexpected error fetching profile for %s: %s.", label, e)
+            retry = True
+        if retry:
+            self.failures += 1
+            if self.failures >= self.FAILURES:
+                raise ScanStopped(f"Discord refused {self.failures} profiles in a row.")
+        pace.answered(time.monotonic() - started)
+        if pace.limits > limits:
+            report()  # The wait is over.
+        await asyncio.sleep(pace.delay)
+        return profile, retry
+
     async def get_server_info(
         self,
         client: discord.Client,
         friend_ids: set,
-        sleep_time: float,
         include_servers: set,
         include_channels: set,
         max_members: int,
-        period_max_members: int,
-        pause_duration: int,
         member_fetch_timeout: Optional[float],
     ) -> dict:
-        async def maybe_wait_for(coro, timeout: Optional[float], label: str):
-            if not timeout:
-                return await coro
-            try:
-                return await asyncio.wait_for(coro, timeout=timeout)
-            except asyncio.TimeoutError:
-                logging.warning("%s timed out after %ss", label, timeout)
-                return None
-
-        async def fetch_members_with_retry(server, channels=None):
-            try:
-                if channels:
-                    return set(await server.fetch_members(channels=channels))
-                return set(await server.fetch_members())
-            except discord.HTTPException as e:
-                if e.status == 429:
-                    retry_after = int(e.response.headers.get("Retry-After", 1))
-                    logging.warning(
-                        f"Rate limited. Retrying after {retry_after} seconds."
-                    )
-                    await asyncio.sleep(retry_after)
-                    return await fetch_members_with_retry(server, channels)
-                logging.error(f"Failed to fetch members: {e}")
-                return set()
-            except RuntimeError as e:
-                logging.warning(f"Cannot fetch members for {server.name}: {e}")
-                return set()
-
         logging.info("Fetching guild list...")
         user_servers = await client.fetch_guilds()
         servers_count = len(user_servers)
         logging.info("Found %s guilds", servers_count)
-        server_info = dict()
+        # Filled in as we go, so nothing is lost if the scan stops early.
+        server_info = self.server_info = dict()
         seen_members = dict()
+        failed = []
+        pace = self.pace
+
+        def add(server_name, member_name):
+            seen = seen_members[member_name]
+            server_info[server_name][member_name] = {
+                "is_friend": seen["is_friend"],
+                "mutual_friends": seen["mutual_friends"],
+                "mutual_servers": [name for name in seen["mutual_servers"] if name != server_name],
+            }
+
+        async def read(server, member, member_name, report):
+            """Read a member into seen_members. Returns whether a failure is worth another try."""
+            profile, retry = await self.read_profile(server, member, member_name, report)
+            # Remember only profiles that loaded, so a failed one is retried elsewhere.
+            if profile is not None:
+                seen_members[member_name] = {
+                    "is_friend": member.id in friend_ids,
+                    "mutual_friends": [f"{f.name}#{f.discriminator}" for f in profile.mutual_friends or []],
+                    "mutual_servers": [labels.get(m.id) or m.guild.name for m in profile.mutual_guilds or []],
+                }
+            return retry
+
         include_servers = set(include_servers)
         include_channels = set(include_channels)
         specific_server_count = 0
         matched_servers = set()
         seen_servers = set()
+        # Results are keyed by name, so servers sharing one need their ID to stay separate.
+        name_counts = Counter(user_server.name for user_server in user_servers)
+        labels = {
+            user_server.id: user_server.name
+            if name_counts[user_server.name] == 1
+            else f"{user_server.name} ({user_server.id})"
+            for user_server in user_servers
+        }
+        total_servers = (
+            sum(
+                1
+                for user_server in user_servers
+                if include_servers & {user_server.name, str(user_server.id)}
+            )
+            if include_servers
+            else servers_count
+        )
 
         for server_idx, user_server in enumerate(user_servers):
-            server = client.get_guild(user_server.id)
-            server_name = server.name
+            server_name = labels[user_server.id]
             seen_servers.add(server_name)
             if include_servers:
-                if server_name not in include_servers:
+                matches = include_servers & {user_server.name, str(user_server.id)}
+                if not matches:
                     continue
-                matched_servers.add(server_name)
+                matched_servers |= matches
                 specific_server_count += 1
+            servers_done = specific_server_count - 1 if include_servers else server_idx
+            server = client.get_guild(user_server.id)
+            if server is None:
+                logging.warning("Server %s is unavailable. Skipping.", server_name)
+                continue
+            self.report_progress(server_name, servers_done, total_servers, 0, asked=pace.asked, rate=pace.rate)
             logging.info(
                 "Fetching members for server %s (%s/%s)",
                 server_name,
@@ -335,71 +485,24 @@ class MyClient(discord.Client):
                 servers_count,
             )
 
-            if include_channels:
-                channels = [
-                    discord.utils.get(server.channels, name=channel)
-                    for channel in include_channels
-                ]
-                logging.info(
-                    "Starting fetch_members for %s with channels filter (%s)",
-                    server_name,
-                    len(channels),
-                )
-                fetch_start = time.monotonic()
-                fetch_server_members = await maybe_wait_for(
-                    fetch_members_with_retry(server, channels),
-                    member_fetch_timeout,
-                    f"fetch_members for {server_name}",
-                )
-            else:
-                logging.info("Starting fetch_members for %s (no channel filter)", server_name)
-                fetch_start = time.monotonic()
-                fetch_server_members = await maybe_wait_for(
-                    fetch_members_with_retry(server),
-                    member_fetch_timeout,
-                    f"fetch_members for {server_name}",
-                )
-            if fetch_server_members is None:
-                fetch_server_members = set()
-            logging.info(
-                "fetch_members returned %s members for %s in %.1fs",
-                len(fetch_server_members),
-                server_name,
-                time.monotonic() - fetch_start,
-            )
-
-            chunk_start = time.monotonic()
-            logging.info("Starting chunk() for %s", server_name)
-            try:
-                chunk_result = await maybe_wait_for(
-                    server.chunk(),
-                    member_fetch_timeout,
-                    f"chunk() for {server_name}",
-                )
-                chunked_server_members = set(chunk_result or [])
-                logging.info(
-                    "chunk() returned %s members for %s in %.1fs",
-                    len(chunked_server_members),
-                    server_name,
-                    time.monotonic() - chunk_start,
-                )
-            except Exception as e:
+            channels = [
+                channel for channel in server.channels if channel.name in include_channels
+            ]
+            if include_channels and not channels:
                 logging.warning(
-                    "chunk() failed for %s after %.1fs: %s",
+                    "None of the requested channels exist in %s. Using all members.",
                     server_name,
-                    time.monotonic() - chunk_start,
-                    e,
                 )
-                chunked_server_members = set()
-            guild_server_members = set(server.members)
-            logging.info(
-                "guild.members has %s members for %s", len(guild_server_members), server_name
-            )
-            server_members = list(
-                fetch_server_members.union(guild_server_members).union(
-                    chunked_server_members
-                )
-            )
+            started = time.monotonic()
+            server_members = list(await self.list_members(
+                server, server_name, channels, member_fetch_timeout,
+                lambda **details: self.report_progress(
+                    server_name, servers_done, total_servers, 0, asked=pace.asked, rate=pace.rate, **details),
+            ))
+            logging.info("Listed %s members for %s in %.1fs", len(server_members), server_name,
+                         time.monotonic() - started)
+            # Read friends first, so a member limit doesn't leave them out.
+            server_members.sort(key=lambda member: member.id not in friend_ids)
 
             server_member_count = len(server_members)
             logging.info(
@@ -421,115 +524,45 @@ class MyClient(discord.Client):
 
             server_info[server_name] = dict()
 
-            for start_idx in range(0, selected_server_member_count, period_max_members):
-                end_idx = min(
-                    start_idx + period_max_members, selected_server_member_count
+            for member_idx, member in enumerate(server_members[:selected_server_member_count]):
+                logging.info(
+                    "Processing %s server, progress = %s/%s servers %s/%s members",
+                    server.name, servers_done + 1, total_servers, member_idx + 1,
+                    selected_server_member_count,
                 )
-                for member_idx in range(start_idx, end_idx):
-                    member = server_members[member_idx]
 
-                    if include_servers:
-                        logging.info(
-                            "Processing %s server, progress = %s/%s servers %s/%s members",
-                            server.name,
-                            specific_server_count,
-                            len(include_servers),
-                            member_idx + 1,
-                            selected_server_member_count,
-                        )
-                    else:
-                        logging.info(
-                            "Processing %s server, progress = %s/%s servers %s/%s members",
-                            server.name,
-                            server_idx + 1,
-                            servers_count,
-                            member_idx + 1,
-                            selected_server_member_count,
-                        )
-                    if member.id == client.user.id:
+                def report(**details):
+                    self.report_progress(
+                        server_name, servers_done, total_servers, member_idx,
+                        of=selected_server_member_count, asked=pace.asked, rate=pace.rate, **details)
+
+                member_name = f"{member.name}#{member.discriminator}"
+                if member.id == client.user.id:
+                    continue
+                if member_name not in seen_members:
+                    if await read(server, member, member_name, report):
+                        failed.append((server, server_name, member, member_name))
                         continue
+                if member_name in seen_members:
+                    add(server_name, member_name)
+                else:
+                    self.skipped_profiles += 1
 
-                    member_name = f"{member.name}#{member.discriminator}"
+        # Most failures are brief, so give each one more chance. Several in a row here are only the
+        # members that failed before, so they end the second round, not the scan.
+        self.failures = 0
+        for index, (server, server_name, member, member_name) in enumerate(failed):
+            def report(**details):
+                self.report_progress(
+                    server_name, total_servers - 1, total_servers, index, of=len(failed), again=True,
+                    asked=pace.asked, rate=pace.rate, **details)
 
-                    if member_name in seen_members:
-                        server_info[server_name][member_name] = dict()
-                        server_info[server_name][member_name]["is_friend"] = (
-                            seen_members[member_name]["is_friend"]
-                        )
-                        server_info[server_name][member_name]["mutual_friends"] = (
-                            seen_members[member_name]["mutual_friends"]
-                        )
-
-                        server_info[server_name][member_name]["mutual_servers"] = (
-                            seen_members[member_name]["mutual_servers"]
-                        )
-                        continue
-                    seen_members[member_name] = dict()
-
-                    try:
-                        member_profile = await server.fetch_member_profile(
-                            member.id,
-                            with_mutual_guilds=True,
-                            with_mutual_friends=True,
-                        )
-                    except (discord.errors.NotFound, discord.errors.InvalidData):
-                        logging.warning(
-                            "Member %s not found or invalid. Skipping.", member_name
-                        )
-                        continue
-                    except discord.errors.HTTPException as e:
-                        logging.warning(
-                            "HTTP error fetching profile for %s: %s. Skipping.",
-                            member_name,
-                            e,
-                        )
-                        continue
-                    except Exception as e:
-                        logging.error(
-                            "Unexpected error fetching profile for %s: %s.",
-                            member_name,
-                            e,
-                        )
-                        continue
-
-                    server_info[server_name][member_name] = dict()
-
-                    mutual_friend_names = []
-                    mutual_server_names = []
-                    mutual_friends = member_profile.mutual_friends
-                    mutual_servers = member_profile.mutual_guilds
-
-                    if member.id in friend_ids:
-                        server_info[server_name][member_name]["is_friend"] = True
-                        seen_members[member_name]["is_friend"] = True
-                    else:
-                        server_info[server_name][member_name]["is_friend"] = False
-                        seen_members[member_name]["is_friend"] = False
-
-                    for friend in mutual_friends:
-                        friend_name = f"{friend.name}#{friend.discriminator}"
-                        mutual_friend_names.append(friend_name)
-
-                    server_info[server_name][member_name]["mutual_friends"] = (
-                        mutual_friend_names
-                    )
-                    seen_members[member_name]["mutual_friends"] = mutual_friend_names
-
-                    for mutual_server in mutual_servers:
-                        if mutual_server.id != server.id:
-                            mutual_server_names.append(mutual_server.guild.name)
-
-                    server_info[server_name][member_name]["mutual_servers"] = (
-                        mutual_server_names
-                    )
-
-                    seen_members[member_name]["mutual_servers"] = mutual_server_names
-
-                    await asyncio.sleep(sleep_time)
-
-                if end_idx < selected_server_member_count and pause_duration > 0:
-                    logging.info("Pausing for %s seconds...", pause_duration)
-                    await asyncio.sleep(pause_duration)
+            if member_name not in seen_members and self.failures < self.FAILURES - 1:
+                await read(server, member, member_name, report)
+            if member_name in seen_members:
+                add(server_name, member_name)
+            else:
+                self.skipped_profiles += 1
 
         unmatched_servers = include_servers.difference(matched_servers)
         if unmatched_servers:
@@ -545,4 +578,14 @@ def run_client(*, token: str, **kwargs) -> None:
     if not token:
         raise ValueError("Discord token is required.")
     client = MyClient(**kwargs)
-    client.run(token)
+    try:
+        client.run(token)
+    except (discord.GatewayNotFound, discord.ConnectionClosed, aiohttp.ClientError) as error:
+        if not any(client.server_info.values()):
+            raise
+        client.stopped = why_lost(error)
+        client.finish()
+    if client.scan_error:
+        raise client.scan_error
+    if client.stopped:
+        raise SystemExit(f"Scan stopped early. {client.stopped}")
