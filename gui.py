@@ -177,6 +177,13 @@ def frontend() -> Path:
     return root / ("ui" if getattr(sys, "frozen", False) else "build/ui") / "index.html"
 
 
+def dock_icon() -> str | None:
+    """Icon for runs from source on a Mac, where the Dock would show a generic one for Python."""
+    path = Path(__file__).resolve().parent / "build/mutuals-dock.png"
+    installed = getattr(sys, "frozen", False)
+    return str(path) if sys.platform == "darwin" and not installed and path.is_file() else None
+
+
 def startup_files(args: argparse.Namespace) -> tuple[Path | None, Path | None]:
     # Installed apps have no project output directory. Use the native picker there.
     output = None if getattr(sys, "frozen", False) else Path(default_output_path())
@@ -234,7 +241,8 @@ def main(argv=None):
         finally:
             window.destroy()
 
-    webview.start(verify_ui if args.verify_ui else None, gui="edgechromium" if os.name == "nt" else None)
+    webview.start(verify_ui if args.verify_ui else None, icon=dock_icon(),
+                  gui="edgechromium" if os.name == "nt" else None)
     if args.verify_ui and not verified:
         raise RuntimeError("The desktop interface or native bridge did not load.")
 

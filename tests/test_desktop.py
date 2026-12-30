@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from gui import Desktop, startup_files
+from gui import Desktop, dock_icon, startup_files
 from main import main
 
 
@@ -82,6 +82,16 @@ class StorageTests(unittest.TestCase):
         ):
             main()
             viewer.assert_called_once_with(["-o", str(self.folder)])
+
+    def test_dock_icon_is_only_for_mac_source_runs(self):
+        with patch.object(sys, "platform", "darwin"), patch.object(Path, "is_file", return_value=True):
+            self.assertTrue(dock_icon().endswith("mutuals-dock.png"))
+            with patch.object(sys, "frozen", True, create=True):
+                self.assertIsNone(dock_icon())
+            with patch.object(sys, "platform", "win32"):
+                self.assertIsNone(dock_icon())
+        with patch.object(Path, "is_file", return_value=False):
+            self.assertIsNone(dock_icon())
 
     def test_invalid_payload(self):
         with self.assertRaises(ValueError):
