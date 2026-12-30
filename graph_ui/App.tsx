@@ -249,7 +249,8 @@ export default function App() {
   useEffect(() => {
     let started = false;
     function ready() {
-      if (started || !window.pywebview?.api) return;
+      // The api is empty until pywebviewready, which can come after the page loads.
+      if (started || !window.pywebview?.api?.initial_file) return;
       started = true;
       void attempt(async () => {
         const api = window.pywebview!.api;

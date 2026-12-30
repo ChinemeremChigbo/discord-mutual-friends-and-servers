@@ -105,6 +105,24 @@ async function connect(page: Page) {
   await dialog.getByRole("button", { name: "Connect", exact: true }).click();
 }
 
+test("wait for the app's functions, which arrive after the page", async ({
+  page,
+}) => {
+  // pywebview starts with an empty api. On Windows the page can load before it's filled.
+  await page.addInitScript(() => {
+    const view = (window as any).pywebview;
+    (window as any).later = view.api;
+    view.api = {};
+  });
+  await page.reload();
+  await expect(page.locator(".app")).toBeVisible();
+  await page.evaluate(() => {
+    Object.assign((window as any).pywebview.api, (window as any).later);
+    window.dispatchEvent(new CustomEvent("pywebviewready"));
+  });
+  await expect(page.getByRole("dialog")).toContainText("Connect your account");
+});
+
 test("show the roster for a single server without friendship links", async ({
   page,
 }) => {
