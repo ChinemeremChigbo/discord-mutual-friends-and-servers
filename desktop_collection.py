@@ -1,6 +1,7 @@
 """One cancellable desktop operation. Only completed results cross the bridge."""
 import json
 import logging
+import time
 from concurrent.futures import CancelledError
 from threading import Event, Lock, Thread
 
@@ -14,6 +15,7 @@ class Collection:
         self._job = 0
         self._stop = Event()
         self._status = {"state": "idle"}
+        self._changed = 0.0
         # Kept here between connecting and scanning, so it never returns to the web page.
         self._account_token = None
 
@@ -59,7 +61,7 @@ class Collection:
                 raise ValueError("A collection is already running.")
             self._job += 1
             self._stop = Event()
-            self._status = {"state": "running"}
+            self._status, self._changed = {"state": "running"}, time.monotonic()
             Thread(target=self._run, args=(work, self._stop), daemon=True).start()
             return self._job
 
@@ -76,7 +78,9 @@ class Collection:
             status = self._status
             if status["state"] != "running":
                 self._status = {"state": "idle"}
-            return status
+                return status
+            # The page moves the progress bar and counts down pauses between updates.
+            return {**status, "age": time.monotonic() - self._changed}
 
     def _run(self, work, stop):
         def check_cancel():
@@ -86,7 +90,7 @@ class Collection:
         def publish(status):
             with self._lock:
                 if not stop.is_set():
-                    self._status = status
+                    self._status, self._changed = status, time.monotonic()
 
         def progress(server, done, total, members, **details):
             check_cancel()

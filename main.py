@@ -49,9 +49,9 @@ def add_arguments(parser: argparse.ArgumentParser, output_path: str) -> None:
         default=3.0,
         type=check_positive_float,
         help=(
-            "How long to sleep between each member request. With values lower than 3, "
-            "rate limits tend to be hit, which may lead to a ban. Increase if you hit a "
-            "rate limit. Example --sleep_time 4, default=3"
+            "The shortest delay between member requests, in seconds. The scan slows down by itself when "
+            "Discord asks. Values lower than 3 tend to hit rate limits, which may lead to a ban. "
+            "Example --sleep_time 4, default=3"
         ),
     )
 
@@ -151,14 +151,14 @@ def add_arguments(parser: argparse.ArgumentParser, output_path: str) -> None:
         "--period_max_members",
         type=int,
         default=100,
-        help="Number of members to fetch per period. Example --period_max_members 100, default=100",
+        help="Number of members to request, in all servers, before each pause. Example --period_max_members 100, default=100",
     )
 
     parser.add_argument(
         "--pause_duration",
         type=int,
         default=300,
-        help="Pause duration between periods in seconds. Example --pause_duration 300, default=300",
+        help="Length of each pause in seconds, 0 for none. Example --pause_duration 300, default=300",
     )
 
     parser.add_argument(
@@ -166,7 +166,7 @@ def add_arguments(parser: argparse.ArgumentParser, output_path: str) -> None:
         type=check_nonnegative_float,
         default=0,
         help=(
-            "Timeout in seconds for fetch_members/chunk. Use 0 to wait indefinitely. "
+            "The longest to wait for a member list, in seconds. 0 waits for as long as members keep arriving. "
             "Example --member_fetch_timeout 30, default=0"
         ),
     )

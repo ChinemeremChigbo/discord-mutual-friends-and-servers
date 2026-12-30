@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 import discord
 
-from account_collection import account_servers
+from account_collection import account_servers, scan_account
 from core import MyClient, run_client
 from gui import Desktop
 
@@ -29,13 +29,16 @@ class FakeGuild:
     def __init__(self, key, name, members, profiles):
         self.id, self.name, self.members, self.profiles = key, name, members, profiles
         self.channels = [Fake(id=1, name="general")]
+        self.approximate_member_count = self.member_count = len(members)
+        self.chunked = self.asked_again = False
         self.requested = []
 
-    async def fetch_members(self, channels=None):
+    async def fetch_members(self, channels=None, cache=False, force_scraping=False):
         self.requested.append(channels)
         raise discord.ClientException("no usable channels")
 
     async def chunk(self):
+        self.asked_again = True
         return []
 
     async def fetch_member_profile(self, key, **_):
@@ -45,7 +48,9 @@ class FakeGuild:
         return profile
 
 
-class AccountTests(unittest.TestCase):
+class AccountCase(unittest.TestCase):
+    """A stand-in Discord with two servers and three members."""
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -90,7 +95,8 @@ class AccountTests(unittest.TestCase):
             raise discord.LoginFailure("Improper token has been passed.")
 
     async def fetch_guilds(self, client=None):
-        return [Fake(id=g.id, name=g.name) for g in self.guilds.values()]
+        return [Fake(id=g.id, name=g.name, approximate_member_count=g.approximate_member_count)
+                for g in self.guilds.values()]
 
     def wait(self, job):
         for _ in range(500):
@@ -107,9 +113,13 @@ class AccountTests(unittest.TestCase):
         return dict(servers=["10", "20"], channels=[], sleep=0.001, timeout=0, maxMembers=None,
                     save=True, **changes)
 
+
+class AccountTests(AccountCase):
     def test_connect_scan_and_save(self):
+        self.guilds[20].approximate_member_count = None
         ready = self.connect()
-        self.assertEqual(ready["servers"], [{"id": "10", "name": "Games"}, {"id": "20", "name": "Music"}])
+        self.assertEqual(ready["servers"], [{"id": "10", "name": "Games", "members": 3},
+                                            {"id": "20", "name": "Music", "members": None}])
         result = self.wait(self.api.scan_account(self.options()))
         self.assertEqual(result["state"], "complete", result)
         self.assertTrue(result["clean"])
@@ -129,6 +139,123 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.api.discord_output(), (self.folder / "server_info.json").read_text())
         with self.assertRaisesRegex(ValueError, "Connect"):
             self.api.scan_account(self.options())
+
+    def list_games(self, *answers):
+        """Scan Games while its list requests behave as given, and return (result, requests, statuses)."""
+        games, requests = self.guilds[10], []
+        everyone, games.members = games.members, games.members[:1]
+
+        async def fetch_members(channels=None, cache=False, force_scraping=False):
+            requests.append("sidebar" if force_scraping else "list")
+            return await answers[len(requests) - 1](games, everyone)
+
+        games.fetch_members = fetch_members
+        self.connect()
+        statuses = []
+        with patch.object(MyClient, "STALL", 0.3), patch.object(MyClient, "TICK", 0.02):
+            job = self.api.scan_account({**self.options(), "servers": ["10"]})
+            for _ in range(500):
+                statuses.append(self.api.collection_status(job))
+                if statuses[-1]["state"] != "running":
+                    return statuses[-1], requests, statuses
+                time.sleep(0.01)
+        self.fail("The scan is stuck on the member list")
+
+    def test_silent_member_list_does_not_hang(self):
+        async def silent(games, everyone):
+            await asyncio.Event().wait()
+
+        async def part(games, everyone):
+            games.members = everyone[:2]
+            await asyncio.Event().wait()
+
+        async def whole(games, everyone):
+            return everyone
+
+        # Discord ignores the first request, so the sidebar is read instead.
+        result, requests, statuses = self.list_games(silent, whole)
+        self.assertEqual(requests, ["list", "sidebar"])
+        self.assertTrue(result["clean"], result)
+        self.assertEqual(set(json.loads(result["body"])["Games"]), {"sam#0", "alex#0"})
+        # Asking for the list again would join the request that got no answer.
+        self.assertFalse(self.guilds[10].asked_again)
+        self.assertTrue(any(s.get("quiet", 0) > 0.1 for s in statuses))
+
+        # Neither works. Keep the members who did arrive, and say that some are missing.
+        self.setUp()
+        result, requests, statuses = self.list_games(silent, part)
+        self.assertEqual(result["state"], "complete", result)
+        self.assertEqual(set(json.loads(result["body"])["Games"]), {"sam#0"})
+        self.assertFalse(result["clean"])
+        self.assertIn("full member list for Games", result["message"])
+        self.assertTrue(any(s.get("retry") and s.get("found") == 2 for s in statuses), statuses)
+
+    def test_measured_speed_carries_over_to_the_next_server(self):
+        reports = []
+        scan_account("fake-account", self.options(), None,
+                     lambda *args, **details: reports.append((args[0], details.get("rate"))), lambda: None)
+        self.assertEqual(reports[0], ("Games", None))
+        self.assertGreater(next(rate for server, rate in reports if server == "Music"), 0)
+
+    def test_known_member_list_is_not_requested_again(self):
+        # As in a real server of 16: listed while connecting, and a second request gets no list.
+        self.guilds[10].chunked = True
+        self.connect()
+        result = self.wait(self.api.scan_account({**self.options(), "servers": ["10"]}))
+        self.assertTrue(result["clean"], result)
+        self.assertEqual(set(json.loads(result["body"])["Games"]), {"sam#0", "alex#0"})
+        self.assertEqual(self.guilds[10].requested, [])
+        self.assertFalse(self.guilds[10].asked_again)
+
+    def test_refused_member_list_moves_on_quickly(self):
+        clients = []
+        start = MyClient.scan
+
+        async def scan(client):
+            clients.append(client)
+            await start(client)
+
+        async def refused(games, everyone):
+            await clients[0].on_socket_event_type("RATE_LIMITED")
+            await asyncio.Event().wait()
+
+        async def whole(games, everyone):
+            return everyone
+
+        with patch.object(MyClient, "scan", scan), patch.object(MyClient, "REFUSED", 0.05):
+            result, requests, statuses = self.list_games(refused, whole)
+        self.assertEqual(requests, ["list", "sidebar"])
+        self.assertTrue(result["clean"], result)
+        self.assertLess(max(s.get("quiet", 0) for s in statuses), 0.25)
+
+    def test_slow_member_list_is_not_cut_off(self):
+        async def slow(games, everyone):
+            strangers = [member(key, f"stranger{key}") for key in range(100, 110)]
+            games.profiles.update({m.id: Fake(mutual_friends=[], mutual_guilds=[]) for m in strangers})
+            for stranger in strangers:
+                await asyncio.sleep(0.1)
+                games.members = [*games.members, stranger]
+            return everyone + strangers
+
+        # This takes far longer than the limit for silence, but someone new keeps arriving.
+        result, requests, _ = self.list_games(slow)
+        self.assertEqual(requests, ["list"])
+        self.assertTrue(result["clean"], result)
+        self.assertEqual(len(json.loads(result["body"])["Games"]), 12)
+        self.assertFalse(self.guilds[10].asked_again)
+
+    def test_limited_scan_reads_friends_first(self):
+        # The friend is in a crowd, and the scanner's member list has no fixed order.
+        games = self.guilds[10]
+        crowd = [member(key, f"stranger{key}") for key in range(100, 160)]
+        games.members = crowd + games.members
+        games.profiles.update({m.id: Fake(mutual_friends=[], mutual_guilds=[]) for m in crowd})
+        self.connect()
+        options = {**self.options(), "servers": ["10"], "maxMembers": 5}
+        info = json.loads(self.wait(self.api.scan_account(options))["body"])
+        self.assertIn("sam#0", info["Games"])
+        self.assertTrue(info["Games"]["sam#0"]["is_friend"])
+        self.assertLessEqual(len(info["Games"]), 5)
 
     def test_failed_profile_is_counted_and_does_not_break_later_servers(self):
         games = self.guilds[10]
@@ -241,6 +368,9 @@ class AccountTests(unittest.TestCase):
         blocked = discord.Forbidden(Mock(status=403), {"code": 40333, "message": "Cloudflare access denied"})
         with patch.object(discord.Client, "login", side_effect=blocked):
             self.assertIn("Cloudflare", self.wait(self.api.connect_account("fake-account"))["message"])
+        ended = discord.HTTPException(Mock(status=401), {"code": 0, "message": "401: Unauthorized"})
+        with patch.object(discord.Client, "fetch_guilds", side_effect=ended):
+            self.assertIn("ended your session", self.wait(self.api.connect_account("fake-account"))["message"])
         with self.assertRaisesRegex(ValueError, "spaces"):
             account_servers("two words")
         self.saved_token.return_value = "fake-account"

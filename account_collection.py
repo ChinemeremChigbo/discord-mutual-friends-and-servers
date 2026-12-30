@@ -3,9 +3,15 @@ import asyncio
 import math
 from pathlib import Path
 
+from output_paths import SERVER_INFO
+
 # The original desktop app used these fixed values.
 PERIOD_MAX_MEMBERS = 100
 PAUSE_DURATION = 300
+
+
+class TokenRefused(ValueError):
+    """Discord didn't accept a token."""
 
 
 def saved_token():
@@ -22,6 +28,8 @@ def _run(make_client, work, check_cancel):
     import aiohttp
     import discord
 
+    from core import ENDED, why_lost
+
     async def main():
         client = make_client()
         async with client:
@@ -36,12 +44,19 @@ def _run(make_client, work, check_cancel):
     try:
         return asyncio.run(main())
     except discord.LoginFailure as exc:
-        raise ValueError("Discord rejected this token. Copy it again or sign in with Chrome.") from exc
+        raise TokenRefused("Discord rejected this token. Copy it again or sign in to Discord.") from exc
     except discord.HTTPException as exc:
+        if exc.status == 401:
+            # A bad token fails at login instead, so Discord accepted this one first.
+            raise TokenRefused(ENDED) from exc
         reason = f" ({exc.text})" if exc.text else ""
         raise ValueError(f"Discord refused the request with HTTP {exc.status}{reason}.") from exc
     except (discord.GatewayNotFound, discord.ConnectionClosed, aiohttp.ClientError) as exc:
-        raise ValueError("Lost the connection to Discord. Check your network and retry.") from exc
+        reason = why_lost(exc)
+        if reason == ENDED:
+            raise TokenRefused(ENDED) from exc
+        code = f" It closed with code {exc.code}." if isinstance(exc, discord.ConnectionClosed) else ""
+        raise ValueError(f"{reason}{code} Check your network and retry.") from exc
 
 
 def account_servers(token, check_cancel=lambda: None):
@@ -54,7 +69,10 @@ def account_servers(token, check_cancel=lambda: None):
         await client.login(token)
         return await client.fetch_guilds()
 
-    servers = [{"id": str(g.id), "name": g.name} for g in _run(discord.Client, guilds, check_cancel)]
+    servers = [
+        {"id": str(g.id), "name": g.name, "members": g.approximate_member_count}
+        for g in _run(discord.Client, guilds, check_cancel)
+    ]
     if not servers:
         raise ValueError("This account hasn't joined any servers.")
     return servers
@@ -81,7 +99,10 @@ def scan_account(token, options, folder, progress, check_cancel):
     if not isinstance(channels, list) or not all(isinstance(c, str) for c in channels):
         raise ValueError("Enter channel names separated by commas.")
 
-    from core import MyClient
+    import aiohttp
+    import discord
+
+    from core import MyClient, why_lost
 
     client = None
 
@@ -104,33 +125,55 @@ def scan_account(token, options, folder, progress, check_cancel):
         return client
 
     async def scan(client):
-        await client.start(token)
+        try:
+            await client.start(token)
+        except (discord.GatewayNotFound, discord.ConnectionClosed, aiohttp.ClientError) as error:
+            if not any(client.server_info.values()):
+                raise
+            client.stopped = why_lost(error)
         if client.scan_error:
             raise client.scan_error
 
     _run(make_client, scan, check_cancel)
     check_cancel()
     info = client.server_info
-    if not any(info.values()):
+    read = len(set().union(*info.values()))
+    if client.stopped and not read:
+        raise ValueError(f"{client.stopped} Your saved files are unchanged.")
+    if not read:
         raise ValueError("Discord returned no member profiles. Your saved files are unchanged.")
 
     problems = []
     if client.skipped_profiles:
         noun = "profile" if client.skipped_profiles == 1 else "profiles"
         problems.append(f"{client.skipped_profiles} {noun} could not be read.")
+    if client.incomplete_servers:
+        names = client.incomplete_servers
+        where = names[0] if len(names) == 1 else f"{len(names)} servers"
+        problems.append(f"Discord didn't send the full member list for {where}.")
     empty = len(servers) - sum(map(bool, info.values()))
-    if empty:
+    if empty and not client.stopped:
         problems.append(f"{empty} of {len(servers)} servers returned no members.")
-    message = "Scan complete. Use Export reports to save."
-    if folder is not None:
+    done = "Scan complete."
+    if client.stopped:
+        kept = "1 member" if read == 1 else f"{read:,} members"
+        done = f"Scan stopped early. {client.stopped} Kept the {kept} read so far."
+    message = f"{done} Use Export reports to save."
+    if client.stopped and folder is not None and (folder / SERVER_INFO).exists():
+        message += " Your saved files are unchanged."
+    elif folder is not None:
         try:
             client.write_data_to_json(
                 info, client.get_friends(info), client.get_mutual_friends(info, 2),
                 client.get_mutual_servers(info, 2), str(folder),
             )
-            message = f"Scan complete. Saved four JSON files in {folder.name}."
+            message = f"{done} Saved four JSON files in {folder.name}."
         except OSError:
             # Never lose a long scan to a full disk or read-only folder.
             problems.append(f"Could not write to {folder.name}. Use Export reports to save.")
-            message = "Scan complete."
-    return info, " ".join([message, *problems]), not problems
+            message = done
+    notes = []
+    if client.pace.limits:
+        times = "once" if client.pace.limits == 1 else f"{client.pace.limits} times"
+        notes.append(f"Discord asked us to slow down {times}.")
+    return info, " ".join([message, *notes, *problems]), not (problems or client.stopped)
