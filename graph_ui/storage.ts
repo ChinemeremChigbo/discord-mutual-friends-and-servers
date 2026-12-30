@@ -8,10 +8,12 @@ export interface Snapshot {
   sample: boolean;
 }
 export type Saved = { id: number; name: string; created: number };
+/** A server you can scan. Discord's member count is approximate and can be missing. */
+export type Server = Entry & { members: number | null };
 export type CollectionOptions = {
   savedToken: boolean;
   output: string | null;
-  welcome: boolean;
+  demo: boolean;
 };
 export type ScanOptions = {
   servers: string[];
@@ -26,22 +28,43 @@ export type Loading = {
   server?: string;
   done?: number;
   total?: number;
+  /** Members read in this server, out of how many. Missing while the list is still arriving. */
   members?: number;
   of?: number;
+  /** While the list arrives: members so far, seconds without a new one, and if it's a second try. */
+  found?: number;
+  quiet?: number;
+  retry?: boolean;
+  /** Length of the pause that just began, or the wait Discord asked for, in seconds. */
   pause?: number;
+  wait?: number;
+  /** Trying the members that failed once more. */
+  again?: boolean;
+  /** Profiles requested so far, in all servers. */
+  asked?: number;
+  /** Seconds each of the latest members took. */
+  rate?: number | null;
+  /** Seconds since this status was reported. */
+  age?: number;
 };
 type CollectionStatus =
   | Loading
-  | { state: "ready"; servers: Entry[] }
+  | { state: "ready"; servers: Server[] }
   | { state: "complete"; body: string; message: string; clean: boolean }
   | { state: "cancelled" | "idle" }
-  | { state: "error"; message: string };
+  /** `token`: only pasting a token can help. `download`: Chrome is missing, so offer a copy. */
+  | { state: "error"; message: string; token?: boolean; download?: boolean };
 export interface Desktop {
   collection_options(): Promise<CollectionOptions>;
-  connect_account(token: string, signIn: boolean): Promise<number>;
+  connect_account(
+    token: string,
+    signIn: boolean,
+    download: boolean,
+  ): Promise<number>;
   scan_account(options: ScanOptions): Promise<number>;
   collection_status(job: number): Promise<CollectionStatus>;
   cancel_collection(job: number): Promise<void>;
+  keep_results(body: string): Promise<void>;
   export_reports(body: string): Promise<string | null>;
   initial_file(): Promise<string | null>;
   start_in_graph?(): Promise<boolean>;

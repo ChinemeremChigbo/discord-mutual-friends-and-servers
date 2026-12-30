@@ -46,23 +46,43 @@ class Desktop:
                  output: Path | None = None, graph: bool = False, demo: bool = False):
         self._directory = directory
         self._initial = initial
+        # Scans always save here, whichever folder is opened or exported to later.
+        self._results = output
         self._output = output
         self._graph = graph
-        self._welcome = not (demo or graph or initial)
+        self._demo = demo
         self._collection = Collection(MAX_BYTES)
 
     def collection_options(self):
         return {
             "savedToken": bool(saved_token()),
-            "output": self.discord_folder(),
-            "welcome": self._welcome,
+            "output": self._results.name if self._results else None,
+            "demo": self._demo,
         }
+
+    def _results_folder(self):
+        if self._results.parent == self._directory:
+            # Results name other people, so keep the app's own folder private to this user.
+            self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        return self._results
+
+    def keep_results(self, body):
+        """Remember results opened from setup, so the app starts with them next time."""
+        if self._results is None or (self._results / SERVER_INFO).exists():
+            return
+        if not isinstance(body, str) or len(body.encode()) > MAX_BYTES:
+            raise ValueError("Results exceed 32 MB.")
+        summaries(json.loads(body))
+        folder = self._results_folder()
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / SERVER_INFO).write_text(body, encoding="utf-8")
 
     def connect_account(self, token, sign_in=False, download=False):
         return self._collection.connect_account(token, sign_in, download)
 
     def scan_account(self, options):
-        return self._collection.scan_account(options, self._output if options.get("save") else None)
+        save = self._results is not None and options.get("save")
+        return self._collection.scan_account(options, self._results_folder() if save else None)
 
     def collection_status(self, job):
         return self._collection.poll(job)
@@ -184,16 +204,17 @@ def dock_icon() -> str | None:
     return str(path) if sys.platform == "darwin" and not installed and path.is_file() else None
 
 
-def startup_files(args: argparse.Namespace) -> tuple[Path | None, Path | None]:
-    # Installed apps have no project output directory. Use the native picker there.
-    output = None if getattr(sys, "frozen", False) else Path(default_output_path())
+def startup_files(args: argparse.Namespace) -> tuple[Path | None, Path]:
+    # Installed apps have no project folder, so they keep results beside the snapshots.
+    installed = getattr(sys, "frozen", False)
+    output = app_directory() / "results" if installed else Path(default_output_path())
     if args.output_path is not None:
         output = Path(normalize_output_path(args.output_path))
         return output / SERVER_INFO, output
     if args.file:
         path = args.file.expanduser()
         return path, path.parent if path.name == SERVER_INFO else output
-    if not args.demo and output and (output / SERVER_INFO).is_file():
+    if not args.demo and (output / SERVER_INFO).is_file():
         return output / SERVER_INFO, output
     return None, output
 
@@ -230,7 +251,7 @@ def main(argv=None):
     def verify_ui():
         nonlocal verified
         selector = ".app:not([data-source=demo])" if initial else ".app[data-source=demo]"
-        target = "dialog .collect" if not (initial or args.demo or args.graph) else ":is(.members .lists, .graph-node, .universe)"
+        target = "dialog .collect" if not (initial or args.demo) else ":is(.members .lists, .graph-node, .universe)"
         try:
             for _ in range(100):
                 time.sleep(0.15)

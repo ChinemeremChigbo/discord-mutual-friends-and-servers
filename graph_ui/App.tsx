@@ -115,6 +115,8 @@ export default function App() {
     return () => window.clearTimeout(timeout);
   }, [notice]);
   const [collection, setCollection] = useState<CollectionOptions>();
+  // Without results the made-up network is only a backdrop, and setup stays open over it.
+  const needsSetup = sample && !!collection && !collection.demo;
   const file = useRef<HTMLInputElement>(null),
     canvas = useRef<HTMLDivElement>(null);
   const universe = useRef<UniverseControl | null>(null);
@@ -227,6 +229,14 @@ export default function App() {
       undefined,
       graphFirst,
     );
+    return next;
+  }
+  function keep(opened: Network) {
+    const results = opened.data.serverInfo;
+    if (needsSetup && results)
+      void attempt(() =>
+        window.pywebview!.api.keep_results(JSON.stringify(results)),
+      );
   }
   async function attempt(operation: () => Promise<void>) {
     try {
@@ -244,12 +254,15 @@ export default function App() {
       void attempt(async () => {
         const api = window.pywebview!.api;
         const options = await api.collection_options?.();
-        setCollection(options);
-        const graphFirst = await api.start_in_graph?.();
-        const text = await api.initial_file();
-        if (text !== null) importText(text, "Local network", graphFirst);
-        else if (graphFirst) setView(overview(initial, true));
-        else if (options?.welcome) setModal("collect");
+        try {
+          const graphFirst = await api.start_in_graph?.();
+          const text = await api.initial_file();
+          if (text !== null) importText(text, "Local network", graphFirst);
+          else if (graphFirst) setView(overview(initial, true));
+        } finally {
+          // Last, so setup doesn't appear for a moment before saved results open.
+          setCollection(options);
+        }
       });
     }
     ready();
@@ -265,15 +278,17 @@ export default function App() {
       void attempt(async () => {
         if (f.size > 32 * 1024 * 1024)
           throw new Error("Choose a network file smaller than 32 MB.");
-        importText(
-          await f.text(),
-          f.name.replace(/\.json$/i, "") || "Local network",
+        keep(
+          importText(
+            await f.text(),
+            f.name.replace(/\.json$/i, "") || "Local network",
+          ),
         );
       });
   }
   useEffect(() => {
     function shortcut(e: KeyboardEvent) {
-      if (modal !== undefined) return;
+      if (modal !== undefined || needsSetup) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setModal("search");
@@ -419,7 +434,7 @@ export default function App() {
                 setModal("collect");
               }}
             >
-              <ScanSearch /> Collect
+              <ScanSearch /> {sample ? "Scan" : "Scan again"}
             </button>
           )}
           <input
@@ -667,7 +682,7 @@ export default function App() {
           </aside>
         </main>
       )}
-      {notice && (
+      {notice && !needsSetup && (
         <div className="notice" role={notice.success ? "status" : "alert"}>
           {notice.message}
           <button
@@ -717,10 +732,12 @@ export default function App() {
           </div>
         </Dialog>
       )}
-      {modal === "collect" && collection && (
+      {collection && (modal === "collect" || (needsSetup && !modal)) && (
         <Collect
           api={window.pywebview!.api}
           options={collection}
+          problem={needsSetup ? notice?.message : undefined}
+          openSaved={needsSetup ? () => setModal("networks") : undefined}
           close={close}
           complete={(body, message, success) => {
             importText(body, "Discord output");
@@ -733,12 +750,14 @@ export default function App() {
           current={snapshot}
           net={net}
           close={close}
-          demo={() => change(initial, "Demo network", true)}
-          restore={(s) =>
-            change(network(readData(s.data)), s.name, s.sample, s)
-          }
+          setup={needsSetup}
+          restore={(s) => {
+            const next = network(readData(s.data));
+            change(next, s.name, s.sample, s);
+            keep(next);
+          }}
           importFile={importFile}
-          openDiscord={(text) => importText(text, "Discord output")}
+          openDiscord={(text) => keep(importText(text, "Discord output"))}
         />
       )}
       {modal === "help" && (
@@ -768,14 +787,15 @@ export default function App() {
           </p>
           {collection && (
             <p>
-              Choose Collect to scan servers with your Discord account. It reads
-              your friends, mutual friends and mutual servers from Discord. Use
-              Export reports to save the latest results in a new folder.
+              Choose Scan again to refresh your results or scan other servers.
+              It reads your friends, mutual friends and mutual servers from
+              Discord. Use Export reports to save the latest results in a new
+              folder.
             </p>
           )}
           <p>
-            Open the network menu beside the logo to save a local snapshot, view
-            changes or switch back to the demo.
+            Open the network menu beside the logo to save a local snapshot or
+            view changes.
           </p>
         </Dialog>
       )}

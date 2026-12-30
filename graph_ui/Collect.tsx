@@ -1,38 +1,49 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
   CircleUser,
   LoaderCircle,
-  Server,
+  Server as ServerIcon,
   Settings2,
 } from "lucide-react";
-import type { Entry } from "./model";
 import { Dialog, errorMessage, quantity } from "./ui";
-import type { CollectionOptions, Desktop, Loading } from "./storage";
+import type { CollectionOptions, Desktop, Loading, Server } from "./storage";
+import {
+  BATCH,
+  LONG,
+  PAUSE,
+  activity,
+  duration,
+  estimate,
+  fill,
+  leftLabel,
+  people,
+  timeLeft,
+} from "./estimate";
+import tokenPicture from "./token.png";
 import "./collect.css";
 
 const steps = ["Connect", "Servers", "Options"];
 
-// The original app paused for five minutes after every 100 members.
-const BATCH = 100,
-  PAUSE = 300;
-function duration(seconds: number) {
-  const minutes = Math.max(1, Math.round(seconds / 60));
-  const hours = Math.floor(minutes / 60);
-  return (
-    (hours ? quantity(hours, "hour") + " " : "") +
-    (minutes % 60 || !hours ? quantity(minutes % 60, "minute") : "")
-  ).trim();
-}
 type Props = {
   api: Desktop;
   options: CollectionOptions;
+  problem?: string;
+  /** Set when there are no results yet. Setup then stays open until there are. */
+  openSaved?: () => void;
   close: () => void;
   complete: (body: string, message: string, clean: boolean) => void;
 };
 
-export default function Collect({ api, options, close, complete }: Props) {
+export default function Collect({
+  api,
+  options,
+  problem,
+  openSaved,
+  close,
+  complete,
+}: Props) {
   const { savedToken, output } = options;
   const [sleep, setSleep] = useState("3");
   const [timeout, setTimeoutValue] = useState("0");
@@ -42,21 +53,43 @@ export default function Collect({ api, options, close, complete }: Props) {
   const [stopping, setStopping] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [step, setStep] = useState(0);
+  const [useToken, setUseToken] = useState(false);
+  // Chrome is missing, so the next sign-in downloads a temporary copy if the user agrees.
+  const [offer, setOffer] = useState(false);
   const [token, setToken] = useState("");
-  const [servers, setServers] = useState<Entry[]>([]);
+  const [servers, setServers] = useState<Server[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState<Loading>();
+  const [bar, setBar] = useState(0);
   const active = useRef<{ job?: number } | null>(null);
+  const submit = useRef<HTMLButtonElement>(null);
+  // Enter should sign in, not press the first button in the dialog.
+  useEffect(() => submit.current?.focus(), []);
+  useEffect(() => {
+    if (problem) setError(problem);
+  }, [problem]);
   const visible = servers.filter(
     (s) =>
       s.name.toLowerCase().includes(search.toLowerCase()) || s.id === search,
   );
   const scanning = step === 2 && !!loading;
+  // Why each step can't be opened yet, if it can't.
+  const blocked = [
+    undefined,
+    servers.length ? undefined : "Connect first",
+    selected.length ? undefined : "Choose a server first",
+  ];
+  const chosen = servers.filter((s) => selected.includes(s.id));
+  const limit = Number(maxMembers) || undefined;
+  const full = estimate(chosen, Number(sleep));
+  const scan = estimate(chosen, Number(sleep), limit);
+  const pauses = scan.seconds > scan.members * Number(sleep);
+  const limited = !!limit && (scan.members < full.members || !!full.unknown);
 
   function begin(signIn: boolean) {
-    if (step === 0) return api.connect_account(token.trim(), signIn);
+    if (step === 0) return api.connect_account(token.trim(), signIn, offer);
     return api.scan_account({
       servers: selected,
       channels: channels
@@ -80,9 +113,11 @@ export default function Collect({ api, options, close, complete }: Props) {
     setError("");
     if (step === 1) return go(2);
     if (step === 0 && !signIn && !savedToken && !token.trim())
-      return setError("Enter your token or sign in with Chrome.");
+      return setError("Enter your token or sign in to Discord.");
     const request: { job?: number } = {};
     active.current = request;
+    const started = performance.now();
+    setBar(0);
     try {
       const starting = begin(signIn);
       setSigningIn(signIn);
@@ -95,10 +130,22 @@ export default function Collect({ api, options, close, complete }: Props) {
         if (active.current !== request) return;
         if (status.state === "running") {
           setLoading(status);
+          if (status.total) {
+            const elapsed = (performance.now() - started) / 1000;
+            const left = timeLeft(status, chosen, Number(sleep), limit);
+            setBar((previous) => fill(previous, elapsed, left));
+          }
           await new Promise((resolve) => setTimeout(resolve, 300));
           continue;
         }
-        if (status.state === "error") setError(status.message);
+        if (status.state === "error") {
+          if (signIn && status.download) setOffer(true);
+          else setError(status.message);
+          if (signIn && status.token) {
+            setOffer(false);
+            setUseToken(true);
+          }
+        }
         if (status.state === "ready") {
           setServers(status.servers);
           setSelected(
@@ -134,18 +181,33 @@ export default function Collect({ api, options, close, complete }: Props) {
     active.current = null;
     if (current.job) void api.cancel_collection(current.job);
     setLoading(undefined);
-    setError("Cancelled. Your previous results are unchanged.");
+    setError(
+      openSaved
+        ? "Cancelled. Nothing was saved."
+        : "Cancelled. Your previous results are unchanged.",
+    );
   }
 
-  const Icon = [CircleUser, Server, Settings2][step];
+  const Icon = [CircleUser, ServerIcon, Settings2][step];
   return (
-    <Dialog title="Collect from Discord" close={dismiss}>
+    <Dialog
+      title={openSaved ? "Set up Mutuals" : "Scan your servers"}
+      close={openSaved && !loading ? undefined : dismiss}
+    >
       <div className="collect">
         <ol>
           {steps.map((label, i) => (
-            <li key={label} aria-current={step === i ? "step" : undefined}>
-              <span>{i < step ? <Check size={13} /> : i + 1}</span>
-              {label}
+            <li key={label}>
+              <button
+                type="button"
+                aria-current={step === i ? "step" : undefined}
+                disabled={!!loading || !!blocked[i]}
+                title={blocked[i]}
+                onClick={() => step !== i && go(i)}
+              >
+                <span>{i < step ? <Check size={13} /> : i + 1}</span>
+                {label}
+              </button>
             </li>
           ))}
         </ol>
@@ -154,37 +216,32 @@ export default function Collect({ api, options, close, complete }: Props) {
             <LoaderCircle className="spin" size={32} />
             <h3>
               {step === 0
-                ? "Finding your servers…"
+                ? signingIn
+                  ? offer
+                    ? "Downloading Chrome…"
+                    : "Sign in with Chrome"
+                  : "Finding your servers…"
                 : loading.server
                   ? "Reading " + loading.server
                   : "Starting scan…"}
             </h3>
             {loading.total ? (
               <>
-                <progress
-                  aria-label="Completed servers"
-                  max={loading.total}
-                  value={loading.done}
-                />
-                <p>
-                  {loading.done} of {loading.total} servers complete ·{" "}
-                  {loading.of === undefined
-                    ? "listing members"
-                    : (loading.members ?? 0).toLocaleString() +
-                      " of " +
-                      quantity(loading.of, "member") +
-                      " read here"}
-                </p>
-                {!!loading.pause && (
-                  <p>
-                    Pausing for {duration(loading.pause)} to avoid rate limits.
-                  </p>
-                )}
+                <progress aria-label="Scan progress" value={bar} />
+                {/* These change every second, so screen readers shouldn't announce them. */}
+                <div aria-live="off">
+                  <strong>
+                    {leftLabel(timeLeft(loading, chosen, Number(sleep), limit))}
+                  </strong>
+                  <p>{activity(loading)}</p>
+                </div>
               </>
             ) : (
               <p>
                 {signingIn
-                  ? "Sign in to Discord in the Chrome window. It closes when you’re done."
+                  ? offer
+                    ? "This can take a few minutes. When Chrome opens, sign in to Discord there."
+                    : "Chrome opens in a moment. Sign in to Discord there. It closes when you’re done."
                   : "Waiting for Discord to respond."}
               </p>
             )}
@@ -213,7 +270,7 @@ export default function Collect({ api, options, close, complete }: Props) {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void run();
+              void run(step === 0 && !useToken);
             }}
           >
             <h3>
@@ -225,32 +282,92 @@ export default function Collect({ api, options, close, complete }: Props) {
                 <p>
                   Reads your friends, mutual friends and mutual servers directly
                   from Discord.
+                  {!useToken &&
+                    " You sign in on Discord’s own page, in a new Chrome window."}
                 </p>
-                <label>
-                  Discord token {savedToken && "(optional)"}
-                  <input
-                    autoFocus
-                    type="password"
-                    autoComplete="off"
-                    spellCheck={false}
-                    value={token}
-                    placeholder={
-                      savedToken ? "Use TOKEN from .env" : "Paste your token"
-                    }
-                    onChange={(e) => setToken(e.target.value)}
-                  />
-                </label>
+                {useToken && (
+                  <>
+                    <label>
+                      Discord token {savedToken && "(optional)"}
+                      <input
+                        autoFocus
+                        type="password"
+                        autoComplete="off"
+                        spellCheck={false}
+                        value={token}
+                        placeholder={
+                          savedToken
+                            ? "Use TOKEN from .env"
+                            : "Paste your token"
+                        }
+                        onChange={(e) => setToken(e.target.value)}
+                      />
+                    </label>
+                    <details>
+                      <summary>How do I find my token?</summary>
+                      <ol>
+                        <li>
+                          Open{" "}
+                          <a
+                            href="https://discord.com/app"
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            discord.com/app
+                          </a>{" "}
+                          in a browser and sign in.
+                        </li>
+                        <li>
+                          Press <kbd>⌘ ⌥ I</kbd> on a Mac or{" "}
+                          <kbd>Ctrl Shift I</kbd> on Windows, then choose{" "}
+                          <b>Network</b>.
+                        </li>
+                        <li>
+                          Type <b>api</b> in the filter, then click any channel
+                          in Discord.
+                        </li>
+                        <li>
+                          Select a request. Under <b>Request headers</b>, copy
+                          the value of <b>Authorization</b>. If it isn’t there,
+                          try another request.
+                        </li>
+                      </ol>
+                      <img
+                        src={tokenPicture}
+                        alt="Chrome’s Network panel, filtered by api, with the Authorization header of a selected request marked"
+                      />
+                      <p>
+                        In Safari, first turn on the features for web developers
+                        under Settings, Advanced. Anyone with this token can use
+                        your account, so never share it.
+                      </p>
+                    </details>
+                  </>
+                )}
+                {offer && !useToken && (
+                  <p role="alert">
+                    <b>Chrome couldn’t open on this computer.</b> Mutuals can
+                    download a temporary copy from Google, about 220 MB, and
+                    delete it after you sign in.
+                  </p>
+                )}
                 <button
                   type="button"
                   className="text"
-                  onClick={() => void run(true)}
+                  onClick={() => {
+                    setError("");
+                    setOffer(false);
+                    setUseToken(!useToken);
+                  }}
                 >
-                  Get token by signing in with Chrome
+                  {useToken
+                    ? "Sign in with Chrome instead"
+                    : "Use a token instead"}
                 </button>
                 <p className="collect-note">
                   Discord doesn’t allow automated user accounts and may suspend
-                  yours. Mutuals keeps the token in memory and sends it only to
-                  Discord.
+                  yours. Your {useToken ? "token" : "sign-in"} stays in memory
+                  and is sent only to Discord.
                 </p>
               </>
             )}
@@ -269,7 +386,7 @@ export default function Collect({ api, options, close, complete }: Props) {
                 />
                 <div className="guilds">
                   {visible.map((s) => (
-                    <label key={s.id}>
+                    <label key={s.id} title={"Server ID " + s.id}>
                       <input
                         type="checkbox"
                         checked={selected.includes(s.id)}
@@ -283,14 +400,26 @@ export default function Collect({ api, options, close, complete }: Props) {
                       />
                       <span>
                         {s.name}
-                        <small>{s.id}</small>
+                        {servers.some(
+                          (other) => other !== s && other.name === s.name,
+                        ) && <small>{s.id}</small>}
                       </span>
+                      <small className="size">
+                        {s.members === null
+                          ? "size unknown"
+                          : people(s.members)}
+                      </small>
                     </label>
                   ))}
                   {!visible.length && <p>No matching servers.</p>}
                 </div>
                 <div className="heading">
-                  <small>{quantity(selected.length, "server")} selected</small>
+                  <small>
+                    {quantity(selected.length, "server")} selected
+                    {!!full.members &&
+                      (full.unknown ? " · at least " : " · ") +
+                        people(full.members)}
+                  </small>
                   <button
                     type="button"
                     className="text"
@@ -302,6 +431,26 @@ export default function Collect({ api, options, close, complete }: Props) {
                   >
                     {selected.length ? "Clear" : "Select all"}
                   </button>
+                </div>
+                <div aria-live="polite">
+                  {(limited || scan.seconds > LONG) && (
+                    <p className="collect-note scan-note">
+                      {limited
+                        ? `Limited to ${quantity(limit!, "member")} per server. Takes up to ${duration(scan.seconds)}.`
+                        : `This could take up to ${duration(scan.seconds)}.`}
+                      <button
+                        type="button"
+                        className="text"
+                        onClick={() =>
+                          setMaxMembers(limited ? "" : String(BATCH))
+                        }
+                      >
+                        {limited
+                          ? "Remove limit"
+                          : `Limit to ${BATCH} members per server`}
+                      </button>
+                    </p>
+                  )}
                 </div>
               </>
             )}
@@ -334,9 +483,15 @@ export default function Collect({ api, options, close, complete }: Props) {
                   {Number(sleep) < 3
                     ? "Below 3 seconds Discord tends to limit requests, which may lead to a ban. "
                     : ""}
-                  1,000 members take about{" "}
-                  {duration(1000 * Number(sleep) + (1000 / BATCH - 1) * PAUSE)},
-                  with a {PAUSE / 60}-minute pause after every {BATCH}.
+                  {scan.members
+                    ? `Takes up to ${duration(scan.seconds)} for ${people(scan.members)}`
+                    : `1,000 members take about ${duration(estimate([{ id: "", name: "", members: 1000 }], Number(sleep)).seconds)}`}
+                  {(!scan.members || pauses) &&
+                    `, with a ${PAUSE / 60}-minute pause after every ${BATCH} members`}
+                  .
+                  {!!scan.members &&
+                    !!scan.unknown &&
+                    " Servers of unknown size take longer."}
                 </small>
                 <div className="scan-options">
                   <label>
@@ -361,7 +516,7 @@ export default function Collect({ api, options, close, complete }: Props) {
                 </div>
                 <small>
                   Channels choose where to read the member list. A timeout of 0
-                  waits as long as needed.
+                  waits for as long as members keep arriving.
                 </small>
                 {output !== null && (
                   <label className="scan-save">
@@ -370,14 +525,15 @@ export default function Collect({ api, options, close, complete }: Props) {
                       checked={save}
                       onChange={(e) => setSave(e.target.checked)}
                     />
-                    Save JSON files to {output} when finished
+                    Save results to {output} for next time
                   </label>
                 )}
                 <p className="collect-note">
                   Keep Mutuals open while it scans{" "}
-                  {quantity(selected.length, "server")}. Results replace the
-                  current view
-                  {output !== null && save && " and any files in " + output}.
+                  {quantity(selected.length, "server")}.
+                  {output !== null &&
+                    save &&
+                    " Results replace any already saved there."}
                 </p>
               </>
             )}
@@ -386,16 +542,27 @@ export default function Collect({ api, options, close, complete }: Props) {
               <button
                 type="button"
                 className="outline"
-                onClick={() => (step ? go(step - 1) : close())}
+                onClick={() => (step ? go(step - 1) : (openSaved ?? close)())}
               >
-                {step ? "Back" : "Cancel"}
+                {step ? "Back" : openSaved ? "Open saved results" : "Cancel"}
               </button>
               <button
+                ref={submit}
                 type="submit"
                 className="primary"
                 disabled={step > 0 && !selected.length}
               >
-                {["Connect", "Continue", "Start scan"][step]}
+                {
+                  [
+                    useToken
+                      ? "Connect"
+                      : offer
+                        ? "Download Chrome"
+                        : "Sign in with Chrome",
+                    "Continue",
+                    "Start scan",
+                  ][step]
+                }
                 <ArrowRight />
               </button>
             </div>

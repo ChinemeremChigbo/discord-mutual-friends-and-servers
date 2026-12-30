@@ -7,7 +7,6 @@ import {
   Trash2,
   ChevronRight,
   Save,
-  Files,
 } from "lucide-react";
 import { Dialog, errorMessage, quantity } from "./ui";
 import { network, readData, type Network } from "./model";
@@ -72,7 +71,7 @@ type Props = {
   restore: (s: Snapshot) => void;
   importFile: () => void;
   openDiscord: (text: string) => void;
-  demo: () => void;
+  setup: boolean;
 };
 export default function Library({
   current,
@@ -81,7 +80,7 @@ export default function Library({
   restore,
   importFile,
   openDiscord,
-  demo,
+  setup,
 }: Props) {
   const [rows, setRows] = useState<Saved[]>([]),
     [name, setName] = useState(current.name);
@@ -124,15 +123,11 @@ export default function Library({
       void run(async () => setFolder(await desktop.discord_folder(false)));
   }, []);
   return (
-    <Dialog title="Networks" close={close}>
+    <Dialog title={setup ? "Open saved results" : "Networks"} close={close}>
       <div className="btnline">
         <button className="outline" onClick={importFile}>
           <FileJson />
           Import JSON
-        </button>
-        <button className="outline" onClick={demo}>
-          <Files />
-          Open demo
         </button>
       </div>
       {desktop && (
@@ -166,44 +161,47 @@ export default function Library({
         </section>
       )}
       {error && <p role="alert">{error}</p>}
-      <section>
-        <h3>Save this network and map layout</h3>
-        <p className="muted">
-          {quantity(net.people.length, "person")} ·{" "}
-          {quantity(net.servers.length, "server")} · Saved only on this device
-        </p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(async () => {
-              await save({ ...current, name: name.trim() });
-              setSaved(true);
-              await refresh();
-            });
-          }}
-        >
-          <input
-            aria-label="Snapshot name"
-            value={name}
-            maxLength={160}
-            onChange={(e) => {
-              setName(e.target.value);
-              setSaved(false);
+      {!setup && (
+        <section>
+          <h3>Save this network and map layout</h3>
+          <p className="muted">
+            {quantity(net.people.length, "person")} ·{" "}
+            {quantity(net.servers.length, "server")} · Saved only on this device
+          </p>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void run(async () => {
+                await save({ ...current, name: name.trim() });
+                setSaved(true);
+                await refresh();
+              });
             }}
-          />
-          <button disabled={!name.trim() || saved} className="primary">
-            <Save />
-            {saved ? "Saved" : "Save"}
-          </button>
-        </form>
-      </section>
+          >
+            <input
+              aria-label="Snapshot name"
+              value={name}
+              maxLength={160}
+              onChange={(e) => {
+                setName(e.target.value);
+                setSaved(false);
+              }}
+            />
+            <button disabled={!name.trim() || saved} className="primary">
+              <Save />
+              {saved ? "Saved" : "Save"}
+            </button>
+          </form>
+        </section>
+      )}
       <section>
         <h3>
           Snapshot history <em>{rows.length}</em>
         </h3>
         {!rows.length && (
           <p className="muted">
-            No saved snapshots yet. Imports stay in memory until you save them.
+            No saved snapshots yet.
+            {!setup && " Imports stay in memory until you save them."}
           </p>
         )}
         {rows.map((r) => (
@@ -220,23 +218,27 @@ export default function Library({
                 </span>
                 <ChevronRight size={16} />
               </button>
-              <button
-                className="text"
-                onClick={() =>
-                  run(async () =>
-                    setComparison(
-                      comparison?.id === r.id
-                        ? undefined
-                        : {
-                            id: r.id,
-                            before: network(readData((await load(r.id)).data)),
-                          },
-                    ),
-                  )
-                }
-              >
-                {comparison?.id === r.id ? "Hide" : "Changes"}
-              </button>
+              {!setup && (
+                <button
+                  className="text"
+                  onClick={() =>
+                    run(async () =>
+                      setComparison(
+                        comparison?.id === r.id
+                          ? undefined
+                          : {
+                              id: r.id,
+                              before: network(
+                                readData((await load(r.id)).data),
+                              ),
+                            },
+                      ),
+                    )
+                  }
+                >
+                  {comparison?.id === r.id ? "Hide" : "Changes"}
+                </button>
+              )}
               <button
                 className="icon"
                 aria-label={"Delete " + r.name}

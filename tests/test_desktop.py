@@ -34,15 +34,22 @@ class StorageTests(unittest.TestCase):
         path.write_text('{"version":1}', encoding="utf-8-sig")
         self.assertEqual(Desktop(self.folder, path).initial_file(), '{"version":1}')
 
-    def test_default_discord_output_and_demo_fallback(self):
+    def test_default_discord_output_and_setup_fallback(self):
         args = argparse.Namespace(output_path=None, file=None, demo=False)
         path = self.folder / "server_info.json"
         with patch("gui.default_output_path", return_value=str(self.folder)):
             self.assertEqual(startup_files(args), (None, self.folder))
             path.write_text('{"Guild": {}}')
             self.assertEqual(startup_files(args), (path, self.folder))
-            with patch.object(sys, "frozen", True, create=True):
-                self.assertEqual(startup_files(args), (None, None))
+            with (
+                patch.object(sys, "frozen", True, create=True),
+                patch("gui.app_directory", return_value=self.folder / "app"),
+            ):
+                results = self.folder / "app" / "results"
+                self.assertEqual(startup_files(args), (None, results))
+                results.mkdir(parents=True)
+                (results / "server_info.json").write_text('{"Guild": {}}')
+                self.assertEqual(startup_files(args), (results / "server_info.json", results))
             args.demo = True
             self.assertEqual(startup_files(args), (None, self.folder))
             args.demo = False
@@ -73,6 +80,19 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(self.api.discord_folder(True), self.folder.name)
             self.assertIsNone(self.api.discord_folder(True))
             self.assertEqual(self.api.discord_output(), '{"Club": {}}')
+
+    def test_results_opened_from_setup_are_kept_once(self):
+        folder = self.folder / "app" / "results"
+        api = Desktop(self.folder / "app", output=folder)
+        with self.assertRaises(ValueError):
+            api.keep_results('{"Games": {"Sam": {}}}')
+        self.assertFalse(folder.exists())
+        body = '{"Games": {"Sam": {"is_friend": true, "mutual_friends": [], "mutual_servers": []}}}'
+        api.keep_results(body)
+        self.assertEqual((folder / "server_info.json").read_text(), body)
+        self.assertEqual(folder.parent.stat().st_mode & 0o077, 0)
+        api.keep_results('{"Other": {}}')
+        self.assertEqual((folder / "server_info.json").read_text(), body)
 
     def test_view_command_skips_discord_and_credentials(self):
         with (

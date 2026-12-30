@@ -64,8 +64,9 @@ test("import, save and restore a local snapshot, then delete it", async ({
   await page.getByRole("button", { name: "network", exact: true }).click();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.locator(".snapshot")).toHaveCount(1);
-  await page.getByText("Open demo").click();
-  await page.getByRole("button", { name: "Demo network" }).click();
+  await page.keyboard.press("Escape");
+  await file.setInputFiles("examples/relationships.json");
+  await page.getByRole("button", { name: "relationships" }).click();
   await page.locator(".snapshot .row").click();
   await expect(page.locator("aside")).toContainText("Board Games");
   await page.locator(".source").click();
@@ -131,7 +132,7 @@ test("search and navigate while a large network is laid out", async ({
   });
 });
 
-test("desktop opens Discord results, switches to demo and reloads the selected folder", async ({
+test("desktop opens Discord results, and reloads the selected folder", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -187,9 +188,6 @@ test("desktop opens Discord results, switches to demo and reloads the selected f
   await page.getByText("Open latest").click();
   await expect(page.getByRole("alert")).toContainText("not valid JSON");
   await expect(panel).toContainText("Games & Music");
-  await page.getByText("Open demo").click();
-  await expect(source).toHaveText("Demo network");
-  await source.click();
   await page.getByText("Open latest").click();
   await expect(page.getByLabel("Server", { exact: true })).toHaveValue(
     "s:Updated",

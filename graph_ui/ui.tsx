@@ -111,14 +111,27 @@ export function Dialog({
   children,
 }: {
   title: string;
-  close: () => void;
+  close?: () => void;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const latestClose = useRef(close);
+  latestClose.current = close;
   useEffect(() => {
     const d = ref.current!;
     d.showModal();
-    return () => d.close();
+    // Browsers close a dialog on a repeated Escape even if its cancel event is prevented.
+    function escape(e: KeyboardEvent) {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      latestClose.current?.();
+    }
+    document.addEventListener("keydown", escape);
+    return () => {
+      document.removeEventListener("keydown", escape);
+      d.close();
+    };
   }, []);
   return (
     <dialog
@@ -126,18 +139,20 @@ export function Dialog({
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        close?.();
       }}
       onClick={(e) => {
-        if (e.target === ref.current) close();
+        if (e.target === ref.current) close?.();
       }}
     >
       <section className="dialog-body">
         <div className="heading">
           <h2>{title}</h2>
-          <button className="icon" aria-label="Close" onClick={close}>
-            <X />
-          </button>
+          {close && (
+            <button className="icon" aria-label="Close" onClick={close}>
+              <X />
+            </button>
+          )}
         </div>
         {children}
       </section>

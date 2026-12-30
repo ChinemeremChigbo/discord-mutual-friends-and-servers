@@ -352,14 +352,18 @@ class AccountTests(AccountCase):
         self.assertEqual(len(list(folder.glob("*.json"))), 4)
         self.assertEqual(self.api.discord_output(), body)
         self.assertEqual((parent / "friends.json").read_text(), "original")
+        # A later scan must not replace the files that were just exported.
+        self.connect()
+        self.wait(self.api.scan_account(self.options()))
+        self.assertEqual((folder / "server_info.json").read_text(), body)
+        self.assertTrue((self.folder / "server_info.json").exists())
         self.assertEqual(json.loads((folder / "mutual_servers.json").read_text())["Games"],
                          [["Alex", 1, ["Music"]]])
 
     def test_startup_options_and_connection_errors(self):
         self.assertEqual(self.api.collection_options()["output"], "output")
-        self.assertTrue(self.api.collection_options()["welcome"])
-        for flag in ("demo", "graph"):
-            self.assertFalse(Desktop(self.folder, **{flag: True}).collection_options()["welcome"])
+        self.assertFalse(self.api.collection_options()["demo"])
+        self.assertTrue(Desktop(self.folder, demo=True).collection_options()["demo"])
         with patch("gui.saved_token", return_value="fake-account"):
             options = self.api.collection_options()
         self.assertIs(options["savedToken"], True)
