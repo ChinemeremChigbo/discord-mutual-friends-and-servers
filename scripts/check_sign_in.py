@@ -11,6 +11,9 @@ for download in (False, True):
     started = time.monotonic()
     with _chrome(download, lambda: None) as driver:
         page = _ask(driver)
+        while page != {"signedIn": False} and time.monotonic() - started < 120:
+            time.sleep(0.5)  # Still loading.
+            page = _ask(driver)
         name = "Temporary" if download else "Installed"
         print(f"{name} Chrome {driver.capabilities['browserVersion']} opened after "
               f"{time.monotonic() - started:.0f}s: {page}", flush=True)
