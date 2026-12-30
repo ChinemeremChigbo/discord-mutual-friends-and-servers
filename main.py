@@ -136,7 +136,7 @@ def add_arguments(parser: argparse.ArgumentParser, output_path: str) -> None:
         "-g",
         "--get_token",
         action="store_true",
-        help="If set, will run the get_token script to get a token",
+        help="Sign in to Discord in Chrome instead of using TOKEN from .env",
     )
 
     parser.add_argument(

@@ -58,8 +58,8 @@ class Desktop:
             "welcome": self._welcome,
         }
 
-    def connect_account(self, token, sign_in=False):
-        return self._collection.connect_account(token, sign_in)
+    def connect_account(self, token, sign_in=False, download=False):
+        return self._collection.connect_account(token, sign_in, download)
 
     def scan_account(self, options):
         return self._collection.scan_account(options, self._output if options.get("save") else None)
@@ -218,11 +218,13 @@ def main(argv=None):
             raise RuntimeError("Missing UI bundle")
         return
     initial, output = startup_files(args)
+    api = Desktop(app_directory(), initial, output, args.graph, args.demo)
     window = webview.create_window(
-        "Mutuals", str(page), js_api=Desktop(app_directory(), initial, output, args.graph, args.demo),
+        "Mutuals", str(page), js_api=api,
         width=1340, height=855, min_size=(860, 600), background_color="#F7F8FC",
         hidden=args.verify_ui,
     )
+    window.events.closed += api._collection.shutdown
     verified = False
 
     def verify_ui():

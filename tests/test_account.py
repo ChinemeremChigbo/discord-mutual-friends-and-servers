@@ -1,19 +1,25 @@
 """Account scans run the real core.MyClient against fake servers, never the network."""
 import asyncio
 import json
+import os
 import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import CancelledError
+from itertools import chain, count, repeat
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace as Fake
 from unittest.mock import Mock, patch
 
 import discord
+from selenium.common.exceptions import NoSuchWindowException, WebDriverException
+from selenium.webdriver.common.selenium_manager import SeleniumManager
 
-from account_collection import account_servers, scan_account
+from account_collection import TokenNeeded, TokenRefused, account_servers, scan_account
 from core import MyClient, run_client
+from get_token import sign_in_with
 from gui import Desktop
 
 
@@ -361,6 +367,157 @@ class AccountTests(AccountCase):
         with patch.object(discord.Client, "login", side_effect=TimeoutError()):
             self.assertIn("connection", self.wait(self.api.connect_account("fake-account"))["message"])
 
+    def sign_in(self, answers, check_cancel=lambda: None, use=lambda token: "servers"):
+        def answer(script):
+            value = next(answers)
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        chrome = Mock(window_handles=["tab"])
+        chrome.execute_script.side_effect = answer
+        clock = Mock(monotonic=Mock(side_effect=count()))
+        with patch("get_token._open", return_value=chrome), patch("get_token.time", clock):
+            try:
+                return sign_in_with(use, check_cancel), chrome
+            except Exception as error:
+                return error, chrome
+            finally:
+                chrome.quit.assert_called_once()
+
+    def test_sign_in_with_chrome(self):
+        busy, gone = WebDriverException("page is navigating"), NoSuchWindowException()
+        signed_in = {"signedIn": True, "token": "abc"}
+        result, _ = self.sign_in(chain([None, busy, {"signedIn": False}], repeat(signed_in)))
+        self.assertEqual(result, ("abc", "servers"))
+
+        error, _ = self.sign_in(repeat({"signedIn": True}))
+        self.assertIsInstance(error, TokenNeeded)
+        self.assertIn("could not read", str(error))
+
+        error, _ = self.sign_in(chain([{}], repeat(gone)))
+        self.assertIn("closed before", str(error))
+        self.assertNotIsInstance(error, TokenNeeded)
+
+        error, _ = self.sign_in(chain([{"signedIn": False}], repeat(busy)),
+                                check_cancel=Mock(side_effect=[None, None, None, CancelledError()]))
+        self.assertIsInstance(error, CancelledError)
+
+    def test_missing_chrome_offers_a_download(self):
+        def missing(options, service):
+            # Otherwise Selenium downloads a copy of Chrome without asking.
+            self.assertEqual(os.environ["SE_AVOID_BROWSER_DOWNLOAD"], "true")
+            raise WebDriverException("no Chrome")
+
+        with patch("selenium.webdriver.chrome.webdriver.WebDriver", missing), \
+                patch("get_token._download") as download:
+            result = self.wait(self.api.connect_account("", True))
+            download.assert_not_called()
+            self.assertTrue(result["download"])
+            self.assertFalse(result["token"])
+            # If the copy can't open either, only a token is left.
+            download.return_value = "/copy/chrome", "/copy/driver"
+            result = self.wait(self.api.connect_account("", True, True))
+            self.assertFalse(result["download"])
+            self.assertTrue(result["token"])
+        # Discord's page didn't load, so Chrome closes and trying again makes sense.
+        chrome = Mock()
+        chrome.get.side_effect = WebDriverException("offline")
+        with patch("selenium.webdriver.chrome.webdriver.WebDriver", return_value=chrome):
+            result = self.wait(self.api.connect_account("", True))
+        self.assertIn("network", result["message"])
+        self.assertFalse(result["token"])
+        chrome.quit.assert_called_once()
+
+    def test_downloaded_chrome_is_temporary(self):
+        """Uses a stand-in for Selenium's downloader."""
+        folder = Path(self.folder.parent)
+        tool = folder / "downloader"
+        script = """#!%s
+import json, sys, time, pathlib
+copy = pathlib.Path(sys.argv[sys.argv.index("--cache-path") + 1])
+(copy / "chrome").write_text("x")
+%s
+print(json.dumps({"result": {"browser_path": str(copy / "chrome"), "driver_path": str(copy / "driver")}}))
+"""
+        copies = []
+
+        def open_copy(browser, driver):
+            self.assertTrue(Path(browser).exists())
+            copies.append(Path(browser).parent)
+            return chrome
+
+        chrome = Mock()
+        chrome.execute_script.return_value = {"signedIn": True, "token": "abc"}
+        find = "_get_binary" if hasattr(SeleniumManager, "_get_binary") else "get_binary"
+        with patch.object(SeleniumManager, find, return_value=tool), patch("get_token._open", open_copy), \
+                patch("tempfile.tempdir", str(folder)):
+            def left():
+                return list(folder.glob("mutuals-chrome-*"))
+
+            tool.write_text(script % (sys.executable, ""))
+            tool.chmod(0o755)
+            with patch("get_token.time", Mock(monotonic=Mock(side_effect=count()), sleep=time.sleep)):
+                self.assertEqual(sign_in_with(lambda token: "ok", download=True), ("abc", "ok"))
+            chrome.quit.assert_called_once()
+            self.assertEqual((len(copies), left()), (1, []))
+
+            tool.write_text(script % (sys.executable, "sys.exit(1)"))
+            with self.assertRaisesRegex(ValueError, "Could not download"):
+                sign_in_with(lambda token: "ok", download=True)
+            self.assertEqual(left(), [])
+
+            # Cancel stops the download right away.
+            tool.write_text(script % (sys.executable, "time.sleep(60)"))
+            started = time.monotonic()
+            with self.assertRaises(CancelledError):
+                sign_in_with(lambda token: "ok", Mock(side_effect=[None, None, CancelledError()]), True)
+            self.assertLess(time.monotonic() - started, 5)
+            self.assertEqual((len(copies), left()), (1, []))
+
+    def test_sign_in_waits_for_a_replaced_token(self):
+        def page(token):
+            return {"signedIn": True, "token": token}
+
+        # Discord replaces the token while its page is still signing in.
+        use = Mock(return_value="servers")
+        result, _ = self.sign_in(chain([page("first")], repeat(page("second"))), use=use)
+        self.assertEqual(result, ("second", "servers"))
+        use.assert_called_once_with("second")
+
+        # Or later, once the first was already in use. The page is still open to read it again.
+        def refuse_first(token):
+            if token == "first":
+                raise TokenRefused("refused")
+            return "servers"
+
+        answers = chain(repeat(page("first"), 4), repeat(page("second")))
+        self.assertEqual(self.sign_in(answers, use=refuse_first)[0], ("second", "servers"))
+
+        # The same token isn't tried twice.
+        use = Mock(side_effect=TokenRefused("refused"))
+        error, _ = self.sign_in(repeat(page("only")), use=use)
+        self.assertIsInstance(error, TokenRefused)
+        use.assert_called_once_with("only")
+
+    def test_closing_the_app_cancels_sign_in(self):
+        cancelled = Event()
+
+        def waiting(use, check_cancel, download):
+            try:
+                while True:
+                    check_cancel()
+                    time.sleep(0.01)
+            finally:
+                time.sleep(0.05)  # Chrome takes a moment to close.
+                cancelled.set()
+
+        with patch("get_token.sign_in_with", side_effect=waiting):
+            self.api.connect_account("", True)
+            time.sleep(0.05)
+            self.api._collection.shutdown()
+            self.assertTrue(cancelled.is_set())
+
     def test_tokens(self):
         with self.assertRaisesRegex(ValueError, "token"):
             self.api.connect_account("")
@@ -375,7 +532,7 @@ class AccountTests(AccountCase):
             account_servers("two words")
         self.saved_token.return_value = "fake-account"
         self.assertEqual(self.wait(self.api.connect_account(""))["state"], "ready")
-        browser = Mock(sign_in_token=Mock(return_value="fake-account"))
+        browser = Mock(sign_in_with=lambda use, check_cancel, download: ("fake-account", use("fake-account")))
         with patch.dict(sys.modules, get_token=browser):
             self.assertEqual(self.wait(self.api.connect_account("", True))["state"], "ready")
 

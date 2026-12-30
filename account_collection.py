@@ -10,7 +10,15 @@ PERIOD_MAX_MEMBERS = 100
 PAUSE_DURATION = 300
 
 
-class TokenRefused(ValueError):
+class ChromeMissing(ValueError):
+    """Chrome can't open, but a temporary copy could be downloaded."""
+
+
+class TokenNeeded(ValueError):
+    """Only a pasted token can help."""
+
+
+class TokenRefused(TokenNeeded):
     """Discord didn't accept a token."""
 
 

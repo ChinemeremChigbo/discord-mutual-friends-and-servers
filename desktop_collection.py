@@ -5,7 +5,7 @@ import time
 from concurrent.futures import CancelledError
 from threading import Event, Lock, Thread
 
-from account_collection import account_servers, saved_token, scan_account
+from account_collection import ChromeMissing, TokenNeeded, account_servers, saved_token, scan_account
 
 
 class Collection:
@@ -14,23 +14,25 @@ class Collection:
         self._lock = Lock()
         self._job = 0
         self._stop = Event()
+        self._thread = None
         self._status = {"state": "idle"}
         self._changed = 0.0
         # Kept here between connecting and scanning, so it never returns to the web page.
         self._account_token = None
 
-    def connect_account(self, token, sign_in):
+    def connect_account(self, token, sign_in, download=False):
         token = token.strip() or saved_token()
         if not token and not sign_in:
             raise ValueError("Enter your token or sign in with Chrome.")
 
         def work(progress, check_cancel):
-            key = token
             if sign_in:
-                from get_token import sign_in_token
+                from get_token import sign_in_with
 
-                key = sign_in_token(check_cancel)
-            servers = account_servers(key, check_cancel)
+                key, servers = sign_in_with(
+                    lambda key: account_servers(key, check_cancel), check_cancel, bool(download))
+            else:
+                key, servers = token, account_servers(token, check_cancel)
             check_cancel()
             self._account_token = key
             return dict(state="ready", servers=servers)
@@ -62,7 +64,8 @@ class Collection:
             self._job += 1
             self._stop = Event()
             self._status, self._changed = {"state": "running"}, time.monotonic()
-            Thread(target=self._run, args=(work, self._stop), daemon=True).start()
+            self._thread = Thread(target=self._run, args=(work, self._stop), daemon=True)
+            self._thread.start()
             return self._job
 
     def cancel(self, job):
@@ -70,6 +73,12 @@ class Collection:
             if job == self._job:
                 self._stop.set()
                 self._status = {"state": "cancelled"}
+
+    def shutdown(self):
+        """The main window closed. Stop, and give Chrome time to close if it's open for sign-in."""
+        self.cancel(self._job)
+        if self._thread:
+            self._thread.join(15)
 
     def poll(self, job):
         with self._lock:
@@ -105,7 +114,8 @@ class Collection:
         except CancelledError:
             return
         except ValueError as exc:
-            publish(dict(state="error", message=str(exc)))
+            publish(dict(state="error", message=str(exc), token=isinstance(exc, TokenNeeded),
+                         download=isinstance(exc, ChromeMissing)))
         except ImportError:
             publish(dict(state="error", message="Install the packages in requirements.txt, then restart Mutuals."))
         except OSError:
