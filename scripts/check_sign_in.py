@@ -1,4 +1,5 @@
 """Open the sign-in page in the installed Chrome, then in a temporary copy, without signing in."""
+import logging
 import sys
 import tempfile
 import time
@@ -7,7 +8,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from get_token import _ask, _chrome  # noqa: E402
 
-for download in (False, True):
+logging.basicConfig(level=logging.INFO)
+
+# A new copy sometimes starts on a blank page, so try a few.
+for download in (False, True, True, True):
     started = time.monotonic()
     with _chrome(download, lambda: None) as driver:
         page = _ask(driver)
@@ -22,4 +26,4 @@ for download in (False, True):
 left = list(Path(tempfile.gettempdir()).glob("mutuals-chrome-*"))
 if left:
     sys.exit(f"The temporary copy is still here: {left}")
-print("Temporary copy deleted")
+print("Temporary copies deleted")

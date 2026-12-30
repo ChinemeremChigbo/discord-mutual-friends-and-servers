@@ -5,6 +5,7 @@ within seconds if it starts in another browser. Edge and a Mac's built-in web vi
 runs with a temporary profile, deleted when it closes. The password goes only to Discord's page.
 """
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -100,11 +101,17 @@ def _open(browser=None, driver_path=None):
         raise ChromeMissing("Could not open Chrome. Install or update it, or use a token.") from exc
     try:
         driver.set_script_timeout(5)
-        driver.get(LOGIN_URL)
+        # A new copy of Chrome sometimes drops the first request and stays on its blank page.
+        for attempt in range(5):
+            driver.get(LOGIN_URL)
+            if not driver.current_url.startswith("data:"):
+                return driver
+            logging.info("Chrome stayed on a blank page. Trying again (%s).", attempt + 1)
+            time.sleep(1)
+        raise WebDriverException("Chrome stayed on a blank page")
     except WebDriverException as exc:
         _close(driver)
         raise ValueError("Could not open Discord in Chrome. Check your network and retry.") from exc
-    return driver
 
 
 @contextmanager

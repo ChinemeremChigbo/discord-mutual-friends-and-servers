@@ -11,7 +11,7 @@ from itertools import chain, count, repeat
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace as Fake
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 import discord
 from selenium.common.exceptions import NoSuchWindowException, WebDriverException
@@ -19,7 +19,7 @@ from selenium.webdriver.common.selenium_manager import SeleniumManager
 
 from account_collection import TokenNeeded, TokenRefused, account_servers, scan_account
 from core import MyClient, run_client
-from get_token import sign_in_with
+from get_token import _open, sign_in_with
 from gui import Desktop
 
 
@@ -432,6 +432,24 @@ class AccountTests(AccountCase):
         self.assertIn("network", result["message"])
         self.assertFalse(result["token"])
         chrome.quit.assert_called_once()
+
+    def test_blank_page_is_opened_again(self):
+        def chrome(*pages):
+            driver = Mock()
+            type(driver).current_url = PropertyMock(side_effect=pages)
+            return driver, patch("selenium.webdriver.chrome.webdriver.WebDriver", return_value=driver)
+
+        with patch("get_token.time"):
+            driver, start = chrome("data:,", "data:,", "https://discord.com/login")
+            with start:
+                self.assertIs(_open(), driver)
+            self.assertEqual(driver.get.call_count, 3)
+            driver.quit.assert_not_called()
+
+            driver, start = chrome(*["data:,"] * 5)
+            with start, self.assertRaisesRegex(ValueError, "Could not open Discord"):
+                _open()
+            driver.quit.assert_called_once()
 
     @unittest.skipIf(sys.platform == "win32", "scripts/check_sign_in.py downloads the real one there")
     def test_downloaded_chrome_is_temporary(self):
