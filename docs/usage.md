@@ -16,29 +16,48 @@ Choose the installer for your computer under **Assets** on a published release. 
 
 On Mac, **About This Mac** identifies the chip or processor. The Windows installer retrieves Microsoft WebView2 if it is missing. That step requires an internet connection. Test builds without publisher signing may trigger operating system warnings.
 
-## Collect in the desktop app
+## Scan in the desktop app
 
-Open **Mutuals** or [run it from source](../README.md#run-from-source). Choose **Collect** in the toolbar. A fresh install opens setup automatically. You can close setup to explore the demo or import saved results offline.
+Open **Mutuals** or [run it from source](../README.md#run-from-source). Without any results, the app opens setup and stays there until you scan or choose **Open saved results**. After that it opens straight to your members, and **Scan again** in the toolbar refreshes your results or scans other servers.
 
-1. **Connect.** Paste your token, or choose **Get token by signing in with Chrome** and sign in on Discord’s own page. When run from source, the app can also use `TOKEN` from the project’s `.env` file.
-2. **Choose servers.** Select the servers to scan. Mutual servers cover every server you’re in, including ones you don’t scan.
+1. **Connect.** Choose **Sign in with Chrome** and sign in on Discord’s own page with your password or the QR code. Chrome opens with a temporary profile, so your own tabs and accounts stay out of it, and closes when you’re done. The first time takes longer because it downloads a driver that matches your Chrome. Sign-in needs Chrome because Discord ended sessions within seconds when they started in a Mac’s built-in browser engine. If Chrome can’t open, the app offers to download a temporary copy of about 220 MB and deletes it after you sign in. To avoid that, choose **Use a token instead**, which works with any browser. **How do I find my token?** shows where it is, and so do [the steps below](#find-your-token). When run from source, leave the token empty to use `TOKEN` from the project’s `.env` file.
+2. **Choose servers.** Select the servers to scan. Mutual servers cover every server you’re in, including ones you don’t scan. Sizes are Discord’s approximate member counts. If the selection could take over an hour, **Limit to 100 members per server** keeps each server to about ten minutes, pause included.
 3. **Set options.** These match the original app.
 
    | Option | Default | Effect |
    | --- | --- | --- |
    | Seconds between members | 3 | Delay between profile requests. Lower values tend to hit rate limits, which may lead to a ban. |
-   | Members per server | No limit | Stops after this many members in each server. |
+   | Members per server | No limit | Stops after this many members in each server. Your friends are read first. |
    | Channels | None | Up to five channel names to read the member list from. Servers without them use the default channels. |
-   | Member list timeout | 0 | Seconds to wait for a member list. 0 waits as long as needed. |
-   | Save JSON files | On | Replaces the four files in the output folder. Appears when an output folder is known. |
+   | Member list timeout | 0 | The longest to wait for a member list, in seconds. 0 waits for as long as members keep arriving. |
+   | Save results for next time | On | Replaces the four JSON files in the results folder, which the app opens at launch. From source this is `output`. The installed app uses its own `results` folder. |
 
-4. **Scan.** The app pauses for five minutes after every 100 members in a server, so 1,000 members take about an hour and a half. Keep it open until the scan finishes. Stopping early discards the run. The finished scan reports any profiles or servers it couldn’t read.
+4. **Scan.** The bar follows time and shows about how long is left, using the speed measured so far. The app pauses for five minutes after every 100 members, so 1,000 members take about an hour and a half. If Discord stops sending a server’s member list for a minute, the app tries another way to read it, then carries on with the members it has and tells you the list was incomplete.
+
+   If Discord asks the app to slow down, it waits as long as Discord says, then doubles the delay between members, up to a minute. The delay eases back after 50 members without another warning, but never below the one you chose. Profiles that fail are tried once more at the end. The scan stops early, keeping everyone read so far, if Discord ends your session, asks for a captcha, keeps asking to slow down or refuses five profiles in a row. An early stop never replaces results you already saved: export them from the app, or find them in a `partial` folder if you scanned from the command line.
+
+   Keep the app open until the scan finishes. **Cancel** discards the run. The finished scan reports any profiles or servers it couldn’t read.
 
 Without kick, ban or role permissions in a server, Discord may leave offline members out of the list. The token stays in memory until the scan finishes and is sent only to Discord. It is never saved in reports or snapshots.
+
+If the app says that Discord ended your session, check your email and Discord for a security notice, then get a new token from your browser. Repeated attempts may get your account suspended.
 
 **Members** opens when the scan finishes. Choose **Export reports** to create a new subfolder containing all four JSON files, or save a snapshot from the network menu.
 
 ![Scan progress for the second of two servers](collecting.png)
+
+## Find your token
+
+Signing in from the app is easier. To copy the token yourself, use a browser on a computer. These steps don’t run any code. The README has [a quicker way](../README.md#find-your-token) that does.
+
+1. Open [discord.com/app](https://discord.com/app) and sign in.
+2. Press ⌘ ⌥ I on a Mac or Ctrl Shift I on Windows, then choose **Network**. In Safari, first turn on the features for web developers under **Settings**, **Advanced**.
+3. Type `api` in the filter, then click any channel in Discord.
+4. Select a request. Under **Request headers**, copy the value of **Authorization**. If it isn’t there, try another request.
+
+![Chrome’s Network panel with the Authorization header marked. The token is made up.](../graph_ui/token.png)
+
+Anyone with this token can use your account, so never share it. Changing your Discord password cancels it.
 
 ## See your lists offline
 
@@ -56,7 +75,7 @@ After [building the desktop app](../README.md#run-from-source), run `python gui.
 
 ## Scan from the command line
 
-Run `python main.py` to scan with your account. Put `TOKEN` in `.env` or add `--get_token`. It writes `server_info.json`, `friends.json`, `mutual_friends.json` and `mutual_servers.json` to `output`. To limit the scan to named servers and choose a folder, run
+Run `python main.py` to scan with your account. Put [your token](../README.md#find-your-token) in `.env` as `TOKEN`, or add `--get_token` to sign in with Chrome. It writes `server_info.json`, `friends.json`, `mutual_friends.json` and `mutual_servers.json` to `output`. To limit the scan to named servers and choose a folder, run
 
 ```sh
 python main.py -i "Games" "Music" -o "/path/to/output" -v 3
@@ -64,26 +83,24 @@ python main.py -i "Games" "Music" -o "/path/to/output" -v 3
 
 Run `python main.py --help` to see every option.
 
-## Open Discord results
+## Open saved results
 
-Run `python gui.py` for the member lists or `python graph_view.py` for the graph. Both read `output/server_info.json` beside the project files. If the file is absent, the desktop app opens setup over the demo. The graph launcher goes straight to the demo graph.
+Run `python gui.py` for the member lists or `python graph_view.py` for the graph. Both read `output/server_info.json` beside the project files. If the file is absent, both open setup.
 
 | To open | Command |
 | --- | --- |
 | Existing results from the original CLI | `python main.py --view` |
 | Results in another folder | `python main.py --view -o "/path/to/output"` or `python gui.py -o "/path/to/output"` |
-| The fictional demo | `python gui.py --demo` |
 
-In the desktop app, open the **network menu** beside the logo. Under **Discord output**, select **Choose folder** and pick the directory containing `server_info.json`. Use **Open latest** after the file changes or to return from the demo. The folder selection lasts until you quit. Save a snapshot before switching if you want to keep your current layout.
+In the desktop app, open the **network menu** beside the logo. Under **Discord output**, select **Choose folder** and pick the directory containing `server_info.json`. Use **Open latest** after the file changes. The folder selection lasts until you quit. Results you open from setup are copied to the results folder, so the app starts with them next time. Save a snapshot before switching if you want to keep your current layout.
 
-In the browser preview, use **Import** to select `server_info.json` directly. Collection and JSON report export are desktop features. Opening saved files or snapshots does not contact Discord.
+In the browser preview, use **Import** to select `server_info.json` directly. Scanning and JSON report export are desktop features. Opening saved files or snapshots does not contact Discord.
 
-## Try the graph
+## Explore the graph
 
-1. Open **Mutuals**. If a network is already open, choose **Open demo** from the network menu. The demo has six servers and 52 fictional people.
-2. Choose **Explore** and select **4** between Game Night and Photo Club. The sidebar lists the four people who belong to both.
-3. Select **Maya** to see her servers and friends. Choose **Compare**, select **Tess** and switch between **All links** and **Friends only**.
-4. Open **Discover** to rank overlaps by member count or by the share of unique members in both servers. Open **Universe** for a full graph coloured by detected community.
+1. Choose **Explore** and select the number between two servers. The sidebar lists the people who belong to both.
+2. Select someone to see their servers and friends. Choose **Compare**, select a second person and switch between **All links** and **Friends only**.
+3. Open **Discover** to rank overlaps by member count or by the share of unique members in both servers. Open **Universe** for a full graph coloured by detected community.
 
 | Action | Control |
 | --- | --- |
@@ -108,20 +125,20 @@ Choose **Import** or drop a JSON file into the app. Import only data you have pe
 - Older `server_info.json` files are supported. The importer reconstructs **You** from friend and mutual information. The old format identifies accounts and servers by name, so collisions and missing records can affect results. Summary files and Discord data-package ZIPs are unsupported.
 - Imports are limited to 32 MiB and two million contributions to server-pair overlap counts. Paths and counts cover only the records in the file.
 
-Open the **network menu** beside the logo to save a named snapshot with your server positions, reopen one, review changes against the open network, delete a saved copy or return to the demo. New imports stay in memory until saved. Selecting a different network replaces the unsaved view. PNG exports include visible names.
+Open the **network menu** beside the logo to save a named snapshot with your server positions, reopen one, review changes against the open network or delete a saved copy. New imports stay in memory until saved. Selecting a different network replaces the unsaved view. PNG exports include visible names.
 
 Desktop snapshots are stored in a local, unencrypted SQLite database. They remain on your computer until deleted.
 
-| System | Database |
-| --- | --- |
-| macOS | `~/Library/Application Support/Mutuals/networks.sqlite3` |
-| Windows | `%LOCALAPPDATA%\Mutuals\networks.sqlite3` |
+| System | Snapshots | Results of the installed app |
+| --- | --- | --- |
+| macOS | `~/Library/Application Support/Mutuals/networks.sqlite3` | `~/Library/Application Support/Mutuals/results` |
+| Windows | `%LOCALAPPDATA%\Mutuals\networks.sqlite3` | `%LOCALAPPDATA%\Mutuals\results` |
 
 The app ships the interface, fonts and graph engine together. A local loopback server serves the compiled interface to the desktop window. No remote service receives your dataset.
 
 ## Development
 
-`npm run dev` opens a Vite development server. Browser previews use browser storage for saved snapshots. Desktop builds use Python, pywebview and SQLite. The graph uses React, TypeScript, Graphology, Sigma.js, ForceAtlas2 and Louvain.
+Run `python gui.py --demo` to open made-up data for screenshots and testing. `npm run dev` opens a Vite development server. Browser previews use browser storage for saved snapshots. Desktop builds use Python, pywebview and SQLite. The graph uses React, TypeScript, Graphology, Sigma.js, ForceAtlas2 and Louvain.
 
 ### Tests
 

@@ -13,7 +13,7 @@ Download the three **installer** artifacts from the run summary. The **frontend*
 1. Start from a tested commit. Use a new semantic version such as `v0.1.0`.
 2. Push its tag. The tag determines the installer version. Ordinary test builds use the version in `package.json`.
 3. Wait for **Desktop** to finish. It creates a draft GitHub Release with both DMGs, the Windows installer and a SHA-256 checksum file. Rerunning a tag updates assets only while the release is a draft.
-4. Review the notes and signing status. Test the downloads on clean machines, including a Mac with each chip type and a Windows installation without developer tools. Check demo navigation, imports, saving and restoring, image export, and reopening after an update.
+4. Review the notes and signing status. Test the downloads on clean machines, including a Mac with each chip type and a Windows installation without developer tools. Check setup, imports, saving and restoring, image export, and reopening after an update.
 5. Publish the draft when ready. The README links to the releases page.
 
 ```sh
