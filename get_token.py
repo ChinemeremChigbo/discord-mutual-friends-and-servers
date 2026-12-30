@@ -1,8 +1,8 @@
 """Sign in on Discord's own page in Chrome and read the account's token.
 
 It has to be Chrome: the Discord library also presents itself as Chrome, and Discord ends a session
-within seconds if it starts in another kind of browser, such as a Mac's built-in web view. Chrome runs
-with a temporary profile, deleted when it closes. The password goes only to Discord's page.
+within seconds if it starts in another browser. Edge and a Mac's built-in web view both failed. Chrome
+runs with a temporary profile, deleted when it closes. The password goes only to Discord's page.
 """
 import json
 import os
@@ -54,11 +54,14 @@ def _download(folder, check_cancel):
 
     # Selenium's own downloader. Running it here, not through Selenium, lets Cancel stop it.
     find = getattr(SeleniumManager, "_get_binary", None) or SeleniumManager.get_binary
+    # _open forbids downloads for the whole process, but the user has agreed to this one.
+    env = {**os.environ, "SE_AVOID_STATS": "true"}
+    env.pop("SE_AVOID_BROWSER_DOWNLOAD", None)
     process = subprocess.Popen(
         [str(find()), "--browser", "chrome", "--force-browser-download", "--cache-path", folder,
          "--output", "json"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=_quiet(),
-        env={**os.environ, "SE_AVOID_STATS": "true"},
+        env=env,
     )
     try:
         while process.poll() is None:

@@ -433,12 +433,14 @@ class AccountTests(AccountCase):
         self.assertFalse(result["token"])
         chrome.quit.assert_called_once()
 
+    @unittest.skipIf(sys.platform == "win32", "scripts/check_sign_in.py downloads the real one there")
     def test_downloaded_chrome_is_temporary(self):
         """Uses a stand-in for Selenium's downloader."""
         folder = Path(self.folder.parent)
         tool = folder / "downloader"
         script = """#!%s
-import json, sys, time, pathlib
+import json, os, sys, time, pathlib
+assert "SE_AVOID_BROWSER_DOWNLOAD" not in os.environ
 copy = pathlib.Path(sys.argv[sys.argv.index("--cache-path") + 1])
 (copy / "chrome").write_text("x")
 %s
@@ -455,7 +457,8 @@ print(json.dumps({"result": {"browser_path": str(copy / "chrome"), "driver_path"
         chrome.execute_script.return_value = {"signedIn": True, "token": "abc"}
         find = "_get_binary" if hasattr(SeleniumManager, "_get_binary") else "get_binary"
         with patch.object(SeleniumManager, find, return_value=tool), patch("get_token._open", open_copy), \
-                patch("tempfile.tempdir", str(folder)):
+                patch("tempfile.tempdir", str(folder)), \
+                patch.dict(os.environ, SE_AVOID_BROWSER_DOWNLOAD="true"):  # Left by the first attempt.
             def left():
                 return list(folder.glob("mutuals-chrome-*"))
 
