@@ -41,7 +41,15 @@ if ($env:CI) {
     if ($result.ExitCode) { throw "Installer smoke test failed" }
     $app = Join-Path $env:LOCALAPPDATA "Programs/Mutuals/Mutuals.exe"
     foreach ($argument in "--smoke-test", "--verify-ui") {
-        $result = Start-Process $app -ArgumentList $argument -Wait -PassThru
+        $result = Start-Process $app -ArgumentList $argument -PassThru
+        $null = $result.Handle  # Without this, ExitCode stays empty.
+        if (-not $result.WaitForExit(120000)) {
+            # An app without a console shows errors in a box that waits for a click.
+            $result.Refresh()
+            $title = $result.MainWindowTitle
+            Stop-Process $result
+            throw "App did not finish $argument. Its window says: '$title'"
+        }
         if ($result.ExitCode) { throw "App failed $argument" }
     }
 }
