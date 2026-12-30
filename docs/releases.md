@@ -4,7 +4,7 @@
 
 Open **Actions → Desktop → Run workflow** on the branch you want to test. The [workflow](../.github/workflows/desktop.yml) also runs on pull requests and pushes to main.
 
-The test job runs the graph and SQLite tests, builds the UI once and runs the browser suite. The packaging jobs use that same UI on Apple silicon, Intel Mac and Windows x64. Each job runs the packaged app in a hidden window and checks that collection setup and the native API load. Windows installs the setup executable first. macOS also verifies the bundle signature and disk image.
+The test job runs the graph and SQLite tests, builds the UI once and runs the browser suite. A Windows job runs the Python tests and opens Chrome, installed and downloaded, on Discord’s sign-in page without an account. The packaging jobs use that same UI on Apple silicon, Intel Mac and Windows x64. Each job runs the packaged app in a hidden window and checks that collection setup and the native API load. Windows installs the setup executable first. macOS also verifies the bundle signature and disk image.
 
 Download the three **installer** artifacts from the run summary. The **frontend** artifact is an intermediate build.
 

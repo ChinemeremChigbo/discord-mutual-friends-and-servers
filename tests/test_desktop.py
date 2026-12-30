@@ -90,7 +90,8 @@ class StorageTests(unittest.TestCase):
         body = '{"Games": {"Sam": {"is_friend": true, "mutual_friends": [], "mutual_servers": []}}}'
         api.keep_results(body)
         self.assertEqual((folder / "server_info.json").read_text(), body)
-        self.assertEqual(folder.parent.stat().st_mode & 0o077, 0)
+        if sys.platform != "win32":  # Windows has no such permissions.
+            self.assertEqual(folder.parent.stat().st_mode & 0o077, 0)
         api.keep_results('{"Other": {}}')
         self.assertEqual((folder / "server_info.json").read_text(), body)
 
