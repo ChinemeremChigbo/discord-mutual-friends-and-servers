@@ -246,14 +246,14 @@ def main(argv=None):
         hidden=args.verify_ui,
     )
     window.events.closed += api._collection.shutdown
-    verified = False
+    verified, state = False, None
 
     def verify_ui():
-        nonlocal verified
+        nonlocal verified, state
         selector = ".app:not([data-source=demo])" if initial else ".app[data-source=demo]"
         target = "dialog .collect" if not (initial or args.demo) else ":is(.members .lists, .graph-node, .universe)"
         try:
-            for _ in range(100):
+            for _ in range(300):
                 time.sleep(0.15)
                 if window.evaluate_js(
                     "!!(window.pywebview?.api?.save_snapshot && window.pywebview.api.scan_account"
@@ -261,13 +261,19 @@ def main(argv=None):
                 ):
                     verified = True
                     return
+            state = window.evaluate_js(
+                "JSON.stringify({url: location.href, page: document.readyState, seen: document.visibilityState,"
+                " bridge: Object.keys(window.pywebview?.api ?? {}).length,"
+                " source: document.querySelector('.app')?.dataset.source ?? null,"
+                " text: document.body.innerText.slice(0, 300)})"
+            )
         finally:
             window.destroy()
 
     webview.start(verify_ui if args.verify_ui else None, icon=dock_icon(),
                   gui="edgechromium" if os.name == "nt" else None)
     if args.verify_ui and not verified:
-        raise RuntimeError("The desktop interface or native bridge did not load.")
+        raise RuntimeError(f"The desktop interface or native bridge did not load. The page: {state}")
 
 
 if __name__ == "__main__":
