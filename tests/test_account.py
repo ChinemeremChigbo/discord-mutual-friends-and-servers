@@ -142,7 +142,7 @@ class AccountTests(AccountCase):
         self.assertEqual(json.loads((self.folder / "server_info.json").read_text()), info)
         self.assertEqual(json.loads((self.folder / "mutual_friends.json").read_text())["Games"],
                          [["alex#0", 1]])
-        self.assertEqual(self.api.discord_output(), (self.folder / "server_info.json").read_text())
+        self.assertEqual(json.loads(self.api.discord_output()), info)
         with self.assertRaisesRegex(ValueError, "Connect"):
             self.api.scan_account(self.options())
 
