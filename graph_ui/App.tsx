@@ -409,6 +409,9 @@ export default function App() {
               <i /> Your friends
             </span>
           )}
+          <span className="key">
+            <i className="server" /> Servers
+          </span>
         </div>
         <div className={"tools" + (details ? " beside" : "")}>
           <button
@@ -570,9 +573,9 @@ export default function App() {
             </dd>
             <dt>What you see</dt>
             <dd>
-              People are round and servers are square. Larger pictures have more
-              connections. A ring marks your friends. You aren’t shown, as you
-              connect to everyone.
+              People are round and in colour, and larger with more connections.
+              Servers are square and grey until you point at them. A ring marks
+              your friends. You aren’t shown, as you connect to everyone.
             </dd>
             <dt>Your results</dt>
             <dd>

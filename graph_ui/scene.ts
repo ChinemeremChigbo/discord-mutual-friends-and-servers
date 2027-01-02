@@ -38,7 +38,7 @@ const LARGE = 3000;
 // cover the names of those behind them.
 const nodeVertex = `
 attribute vec3 place;
-attribute vec4 look; // size, server, ring, lit. For a name: height, drop, strength, lit
+attribute vec4 look; // size, server (2 in colour), ring, lit. For a name: height, drop, strength, lit
 attribute vec4 cell; // where it is on its sheet, and for a name its width and height
 uniform vec2 depths;
 varying vec2 at;
@@ -76,15 +76,18 @@ void main() {
     return;
   }
   float round = length(at) - 1.0;
-  vec2 q = abs(at) - vec2(0.9 - 0.34);
-  float square = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.34;
-  float d = mix(round, square, state.x);
+  vec2 q = abs(at) - vec2(0.9 - 0.24);
+  float square = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.24;
+  float d = mix(round, square, min(state.x, 1.0));
   float soft = fwidth(d);
   float edge = state.y > 0.5 ? 0.17 : 0.07;
   float shape = 1.0 - smoothstep(edge - soft, edge, d);
   if (shape < 0.01) discard;
   vec2 uv = (tile.xy + clamp(vec2(at.x, -at.y) * 0.5 + 0.5, 0.02, 0.98)) * cellSize;
   vec3 color = texture2D(atlas, vec2(uv.x, 1.0 - uv.y)).rgb;
+  // Only people are in colour, so servers never compete with a face.
+  float grey = dot(color, vec3(0.3, 0.59, 0.11));
+  if (state.x > 0.5) color = mix(mix(vec3(grey), back, 0.15), color, state.x - 1.0);
   color = mix(color, back, smoothstep(-soft, 0.0, d));
   if (state.y > 0.5) color = mix(color, mark, smoothstep(0.08 - soft, 0.08, d));
   vec3 faint = mix(back, vec3(dot(color, vec3(0.3, 0.59, 0.11))), 0.2);
@@ -233,7 +236,7 @@ export class Scene implements GraphControl {
         friend: !!viewer?.people.has(item.id),
         size:
           item.kind === "server"
-            ? 9 + Math.min(9, Math.sqrt(links) * 1.1)
+            ? 8.5
             : 7.5 + Math.min(7, Math.sqrt(links) * 1.5),
       });
     }
@@ -471,21 +474,23 @@ export class Scene implements GraphControl {
     return [slot % this.cells, Math.floor(slot / this.cells)];
   }
 
+  /** Servers, then the best connected, as a huge network has no room for everyone. */
+  private first = (a: number, b: number) => {
+    const server = (i: number) => Number(this.nodes[i].item.kind === "server");
+    return server(b) - server(a) || this.nodes[b].size - this.nodes[a].size;
+  };
+
   /** Write everyone's name once, packed in rows, so names can be drawn in 3D. */
   private writeNames() {
     const { names, nodes } = this,
       context = names.getContext("2d")!,
-      family = getComputedStyle(this.holder).fontFamily;
-    const font = (i: number) =>
-      (context.font = `${nodes[i].item.kind === "server" ? 650 : 500} ${TEXT}px ${family}`);
-    const order = nodes
-      .map((_, i) => i)
-      .sort((a, b) => nodes[b].size - nodes[a].size);
+      font = `500 ${TEXT}px ${getComputedStyle(this.holder).fontFamily}`;
+    const order = nodes.map((_, i) => i).sort(this.first);
     let x = 0,
       y = 0;
     names.width = nodes.length > 60 ? ATLAS : ATLAS / 4;
+    context.font = font;
     for (const i of order) {
-      font(i);
       const width = Math.min(
         names.width,
         Math.ceil(context.measureText(shorten(nodes[i].item.name)).width) + 14,
@@ -499,6 +504,8 @@ export class Scene implements GraphControl {
       x += width;
     }
     names.height = Math.min(ATLAS, y + LINE);
+    // Resizing the sheet cleared its font.
+    context.font = font;
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.lineJoin = "round";
@@ -506,7 +513,6 @@ export class Scene implements GraphControl {
     context.strokeStyle = "#000";
     context.fillStyle = "#fff";
     for (const [i, [left, top, width]] of this.spots) {
-      font(i);
       const text = shorten(nodes[i].item.name);
       context.strokeText(text, left + width / 2, top + LINE / 2, width - 10);
       context.fillText(text, left + width / 2, top + LINE / 2, width - 10);
@@ -533,11 +539,14 @@ export class Scene implements GraphControl {
     // Names shrink with distance, but stay readable until their picture is a dot.
     const text = Math.max(
       main ? 15 : 11,
-      Math.min(18, this.textSize * scale * (server || main ? 1.12 : 1)),
+      Math.min(18, this.textSize * scale * (main ? 1.12 : 1)),
     );
     const radius = size * scale;
-    const strength =
-      main || server ? 1 : Math.max(0, Math.min(1, (radius - 6) / 4));
+    const strength = main
+      ? 1
+      : server
+        ? 0.75
+        : Math.max(0, Math.min(1, (radius - 6) / 4));
     const edge = size * (main ? 1.3 : 1) * (friend || picked ? 1.17 : 1),
       height = (text * LINE) / TEXT / scale;
     return {
@@ -582,10 +591,7 @@ export class Scene implements GraphControl {
   private drawPictures() {
     const first = !this.order;
     if (first) {
-      // Best connected first, as they're drawn largest.
-      this.order = this.nodes
-        .map((_, i) => i)
-        .sort((a, b) => this.nodes[b].size - this.nodes[a].size);
+      this.order = this.nodes.map((_, i) => i).sort(this.first);
       this.order.forEach((i, slot) => (this.slots[i] = slot));
     }
     for (const i of this.order!) this.paint(i);
@@ -784,10 +790,7 @@ export class Scene implements GraphControl {
         if (Math.abs(spot.x - x) > wide) continue;
         if (Math.abs(spot.y + name.drop * scale - y) > tall) continue;
       }
-      const depth =
-        spot.depth +
-        (faded ? 1e6 : 0) +
-        (this.nodes[i].item.kind === "server" ? 1e5 : 0);
+      const depth = spot.depth + (faded ? 1e6 : 0);
       if (depth < nearest) {
         nearest = depth;
         best = i;
@@ -956,7 +959,7 @@ export class Scene implements GraphControl {
       arrays.look.set(
         [
           node.size * (main ? 1.3 : 1) * (first ? grow : 1),
-          Number(node.item.kind === "server"),
+          node.item.kind === "server" ? (main ? 2 : 1) : 0,
           Number(node.friend || !!this.lit?.main.includes(node.item.id)),
           glow[i],
         ],
@@ -978,8 +981,7 @@ export class Scene implements GraphControl {
       );
       arrays.cell.set(name.spot, n * 4);
     };
-    // Furthest first. Servers' pictures go behind everyone, so they never cover a
-    // face, but their names keep their place.
+    // Furthest first, each with its name, so whatever is closer covers both.
     const sorted = nodes
       .map((_, i) => i)
       .filter((i) => this.visible(i))
@@ -988,9 +990,8 @@ export class Scene implements GraphControl {
     // From far off people are only dots, which would speckle the names they cover.
     const middle = sorted[sorted.length >> 1],
       dots = !!sorted.length && this.pixels(depth[middle]) * this.textSize < 5;
-    for (const i of sorted) if (server(i)) drawPicture(i);
     for (const i of sorted) {
-      if (!server(i)) drawPicture(i);
+      drawPicture(i);
       if (!dots || !server(i)) drawName(i);
     }
     if (dots) for (const i of sorted) if (server(i)) drawName(i);
