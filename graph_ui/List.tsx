@@ -10,7 +10,7 @@ type Props = {
   choices: React.ReactNode;
   open: (id: string) => void;
   pair: (a: string, b: string) => void;
-  exportReports?: () => void;
+  exportResults?: () => void;
 };
 type Sort = "name" | "friends" | "servers";
 
@@ -40,7 +40,7 @@ function Shared({ items }: { items: Entity[] }) {
 }
 
 export default function List(props: Props) {
-  const { net, server, choices, open, pair, exportReports } = props;
+  const { net, server, choices, open, pair, exportResults } = props;
   const [view, setView] = useState<"People" | "Servers">("People");
   return (
     <main className="list">
@@ -57,13 +57,13 @@ export default function List(props: Props) {
           ))}
         </div>
         {view === "People" && choices}
-        {exportReports && (
+        {exportResults && (
           <button
             className="outline"
-            onClick={exportReports}
+            onClick={exportResults}
             title="Save your results as JSON files in a new folder"
           >
-            <Download /> Export reports
+            <Download /> Export results
           </button>
         )}
       </div>

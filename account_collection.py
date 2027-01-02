@@ -127,14 +127,14 @@ def scan_account(token, options, folder, progress, check_cancel):
         done = f"Scan stopped early. {client.stopped} Kept the {kept} read so far."
     body = json.dumps(info, ensure_ascii=False, separators=(",", ":"))
     if client.stopped and (folder / SERVER_INFO).exists():
-        message = f"{done} Your saved files are unchanged. To save this too, open List and choose Export reports."
+        message = f"{done} Your saved files are unchanged. To save this too, open List and choose Export results."
     else:
         try:
             save_results(folder, body, client.pictures)
             message = f"{done} Saved your results in {folder.name}."
         except OSError:
             # Never lose a long scan to a full disk or read-only folder.
-            problems.append(f"Could not write to {folder.name}. To save, open List and choose Export reports.")
+            problems.append(f"Could not write to {folder.name}. To save, open List and choose Export results.")
             message = done
     notes = []
     if client.pace.limits:

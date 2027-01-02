@@ -25,14 +25,14 @@ class StorageTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name)
-        self.api = Desktop(self.folder / "app")
+        self.api = Desktop(self.folder / "app", self.folder)
 
     def test_explicit_save_restore_and_delete(self):
-        self.assertIsNone(self.api.initial_file())
+        self.assertIsNone(self.api.initial_results())
         self.assertFalse((self.folder / "app").exists())
         key = self.api.save_snapshot("One 🐳", '{"data":{}}')
         self.api.save_snapshot("Two", '{"data":{"version":1}}')
-        reopened = Desktop(self.folder / "app")
+        reopened = Desktop(self.folder / "app", self.folder)
         self.assertEqual([r["name"] for r in reopened.list_snapshots()], ["Two", "One 🐳"])
         self.assertEqual(reopened.load_snapshot(key), '{"data":{}}')
         reopened.delete_snapshot(key)
@@ -43,7 +43,7 @@ class StorageTests(unittest.TestCase):
     def test_explicit_startup_file(self):
         path = self.folder / "test.json"
         path.write_text('{"version":1}', encoding="utf-8-sig")
-        self.assertEqual(Desktop(self.folder, path).initial_file(), '{"version":1}')
+        self.assertEqual(Desktop(self.folder, self.folder, path).initial_results()["body"], '{"version":1}')
 
     def test_default_discord_output_and_setup_fallback(self):
         args = argparse.Namespace(file=None, demo=False)
@@ -74,15 +74,15 @@ class StorageTests(unittest.TestCase):
 
     def test_results_are_reread_and_size_limited(self):
         path = self.folder / "server_info.json"
-        api = Desktop(self.folder / "app", path, self.folder)
+        api = Desktop(self.folder / "app", self.folder, path)
         with self.assertRaisesRegex(ValueError, "server_info.json"):
-            api.initial_file()
+            api.initial_results()
         path.write_text('{"First": {}}', encoding="utf-8-sig")
-        self.assertEqual(api.initial_file(), '{"First": {}}')
+        self.assertEqual(api.initial_results()["body"], '{"First": {}}')
         path.write_text('{"Second": {}}')
-        self.assertEqual(api.discord_output(), '{"Second": {}}')
+        self.assertEqual(api.initial_results()["body"], '{"Second": {}}')
         with patch("results.MAX_BYTES", 5), self.assertRaises(ValueError):
-            api.discord_output()
+            api.initial_results()
 
     def test_native_folder_selection_and_cancel(self):
         webview = Mock()
@@ -93,15 +93,13 @@ class StorageTests(unittest.TestCase):
         pictures = {"people": {"Sam": "123456789012345678/" + "0" * 32}, "servers": {}}
         (self.folder / "pictures.json").write_text(json.dumps(pictures))
         with patch.dict(sys.modules, webview=webview):
-            self.assertIsNone(self.api.discord_folder())
-            self.assertEqual(self.api.discord_folder(True), self.folder.name)
-            self.assertIsNone(self.api.discord_folder(True))
-            self.assertEqual(self.api.discord_output(), '{"Club": {}}')
-            self.assertEqual(self.api.discord_pictures(), pictures)
+            self.assertEqual(self.api.open_folder(), {
+                "name": self.folder.name, "body": '{"Club": {}}', "pictures": pictures})
+            self.assertIsNone(self.api.open_folder())
 
     def test_results_opened_from_setup_are_kept_once(self):
         folder = self.folder / "app" / "results"
-        api = Desktop(self.folder / "app", output=folder)
+        api = Desktop(self.folder / "app", folder)
         with patch("results.MAX_BYTES", 5), self.assertRaises(ValueError):
             api.keep_results('{"Games": {}}')
         self.assertFalse(folder.exists())

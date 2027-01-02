@@ -114,11 +114,7 @@ export default function App() {
   }
   function importText(raw: string, title: string, pictures?: Pictures) {
     const next = network(readData(JSON.parse(raw), pictures));
-    change(
-      next,
-      next.data.legacy ? "Discord output" : title.slice(0, 160),
-      false,
-    );
+    change(next, title.slice(0, 160), false);
     return next;
   }
   function keep(opened: Network) {
@@ -143,15 +139,14 @@ export default function App() {
     let started = false;
     function ready() {
       // The api is empty until pywebviewready, which can come after the page loads.
-      if (started || !window.pywebview?.api?.initial_file) return;
+      if (started || !window.pywebview?.api?.initial_results) return;
       started = true;
       void attempt(async () => {
         const api = window.pywebview!.api;
-        const options = await api.collection_options?.();
+        const options = await api.collection_options();
         try {
-          const text = await api.initial_file();
-          const pictures = (await api.initial_pictures?.()) ?? undefined;
-          if (text !== null) importText(text, "Local network", pictures);
+          const saved = await api.initial_results();
+          if (saved) importText(saved.body, "Your results", saved.pictures);
         } finally {
           // Last, so setup doesn't appear for a moment before saved results open.
           setCollection(options);
@@ -459,11 +454,11 @@ export default function App() {
           choices={serverChoice}
           open={open}
           pair={pair}
-          exportReports={
+          exportResults={
             collection && net.data.serverInfo
               ? () =>
                   attempt(async () => {
-                    const folder = await window.pywebview!.api.export_reports(
+                    const folder = await window.pywebview!.api.export_results(
                       JSON.stringify(net.data.serverInfo),
                       net.data.pictures,
                     );
@@ -529,7 +524,7 @@ export default function App() {
           openSaved={needsSetup ? () => setModal("networks") : undefined}
           close={close}
           complete={({ body, pictures, message, clean }) => {
-            importText(body, "Discord output", pictures);
+            importText(body, "Your results", pictures);
             setNotice({ message, success: clean });
           }}
         />
@@ -546,8 +541,8 @@ export default function App() {
             keep(next);
           }}
           importFile={importFile}
-          openDiscord={(text, pictures) =>
-            keep(importText(text, "Discord output", pictures))
+          openResults={({ name, body, pictures }) =>
+            keep(importText(body, name, pictures))
           }
         />
       )}

@@ -52,16 +52,14 @@ def _read(path):
     return data.decode("utf-8-sig")
 
 
-def read_network(path):
+def read_results(path):
+    """The results in this file, and the pictures beside it, if any. Results work without them."""
     try:
-        return _read(path)
+        body = _read(path)
     except FileNotFoundError:
         raise ValueError(f"Could not find {path.name}. Check the selected folder.") from None
-
-
-def read_pictures(folder):
-    """The pictures saved with some results, if any. Results work without them."""
     try:
-        return clean(json.loads(_read(Path(folder) / PICTURES)))
+        pictures = json.loads(_read(path.with_name(PICTURES)))
     except (OSError, ValueError):
-        return clean(None)
+        pictures = None
+    return {"body": body, "pictures": clean(pictures)}

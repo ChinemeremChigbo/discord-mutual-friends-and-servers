@@ -22,7 +22,7 @@ from core import MyClient
 from get_token import _open, sign_in_with
 from gui import Desktop
 from pace import Pace
-from results import read_pictures, save_results
+from results import read_results, save_results
 
 
 class FakeMember(Fake):
@@ -63,7 +63,7 @@ class AccountCase(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.folder = Path(temp.name) / "output"
-        self.api = Desktop(Path(temp.name) / "app", output=self.folder)
+        self.api = Desktop(Path(temp.name) / "app", self.folder)
 
         sam, alex, bob = member(2, "sam"), member(3, "alex"), member(4, "bob")
         both = [Fake(id=10), Fake(id=20)]
@@ -154,7 +154,7 @@ class PictureTests(AccountCase):
         self.assertEqual(json.loads((self.folder / "pictures.json").read_text()), expected)
         # The results keep their format, so older versions still open them.
         self.assertEqual(set(json.loads((self.folder / "server_info.json").read_text())), {"Games"})
-        self.assertEqual(self.api.discord_pictures(), expected)
+        self.assertEqual(read_results(self.folder / "server_info.json")["pictures"], expected)
 
     def test_only_discord_codes_are_read_or_written(self):
         good = "123456789012345678/" + "0" * 32
@@ -162,12 +162,14 @@ class PictureTests(AccountCase):
             "people": {"Sam": good, "Bob": "https://example.com/a.png", "Al": 4, "Ann": good + "/../x"},
             "servers": ["Games"], "other": {"x": good},
         })
-        self.assertEqual(read_pictures(self.folder.parent), {"people": {"Sam": good}, "servers": {}})
+        file = self.folder.parent / "server_info.json"
+        self.assertEqual(read_results(file)["pictures"], {"people": {"Sam": good}, "servers": {}})
         nothing = {"people": {}, "servers": {}}
         for body in ("not json", "[]", '{"people": 3}'):
             (self.folder.parent / "pictures.json").write_text(body)
-            self.assertEqual(read_pictures(self.folder.parent), nothing)
-        self.assertEqual(read_pictures(self.folder / "missing"), nothing)
+            self.assertEqual(read_results(file)["pictures"], nothing)
+        (self.folder.parent / "pictures.json").unlink()
+        self.assertEqual(read_results(file)["pictures"], nothing)
 
 
 class AccountTests(AccountCase):
@@ -190,7 +192,6 @@ class AccountTests(AccountCase):
         self.assertEqual(info["Music"]["alex#0"]["mutual_servers"], ["Games"])
         self.assertEqual(info["Music"]["bob#0"]["mutual_friends"], [])
         self.assertEqual(json.loads((self.folder / "server_info.json").read_text()), info)
-        self.assertEqual(json.loads(self.api.discord_output()), info)
 
     def test_sign_in_is_remembered_until_the_app_quits(self):
         self.assertIs(self.api.collection_options()["signedIn"], False)
@@ -210,7 +211,7 @@ class AccountTests(AccountCase):
             if file.is_file():
                 self.assertNotIn(b"fake-account", file.read_bytes())
         # Opening the app again starts without it.
-        self.assertIs(Desktop(self.folder, output=self.folder).collection_options()["signedIn"], False)
+        self.assertIs(Desktop(self.folder, self.folder).collection_options()["signedIn"], False)
 
         self.api.forget_account()
         self.assertIs(self.api.collection_options()["signedIn"], False)
@@ -477,11 +478,10 @@ class AccountTests(AccountCase):
         window = Mock()
         window.create_file_dialog.side_effect = [None, (str(parent),)]
         with patch.dict(sys.modules, webview=Mock(windows=[window])):
-            self.assertIsNone(self.api.export_reports(body))
-            folder = parent / self.api.export_reports(body, pictures)
+            self.assertIsNone(self.api.export_results(body))
+            folder = parent / self.api.export_results(body, pictures)
         self.assertEqual({file.name for file in folder.iterdir()}, {"server_info.json", "pictures.json"})
-        self.assertEqual(self.api.discord_output(), body)
-        self.assertEqual(self.api.discord_pictures(), pictures)
+        self.assertEqual(read_results(folder / "server_info.json"), {"body": body, "pictures": pictures})
         self.assertEqual((parent / "server_info.json").read_text(), "original")
         # A later scan must not replace the files that were just exported.
         self.connect()
@@ -492,7 +492,7 @@ class AccountTests(AccountCase):
     def test_startup_options_and_connection_errors(self):
         self.assertEqual(self.api.collection_options()["output"], "output")
         self.assertFalse(self.api.collection_options()["demo"])
-        self.assertTrue(Desktop(self.folder, demo=True).collection_options()["demo"])
+        self.assertTrue(Desktop(self.folder, self.folder, demo=True).collection_options()["demo"])
         with patch.object(discord.Client, "login", side_effect=TimeoutError()):
             self.assertIn("connection", self.wait(self.api.connect_account("fake-account"))["message"])
 

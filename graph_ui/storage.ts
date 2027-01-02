@@ -6,6 +6,8 @@ export interface Snapshot {
   pictures?: Pictures;
   sample: boolean;
 }
+/** What a scan saves: server_info.json as text, and the pictures beside it. */
+export type Results = { body: string; pictures?: Pictures };
 export type Saved = { id: number; name: string; created: number };
 /** A server you can scan. Discord's member count is approximate and can be missing. */
 export type Server = Entry & { members: number | null };
@@ -47,13 +49,7 @@ export type Loading = {
 export type CollectionStatus =
   | Loading
   | { state: "ready"; servers: Server[] }
-  | {
-      state: "complete";
-      body: string;
-      pictures?: Pictures;
-      message: string;
-      clean: boolean;
-    }
+  | (Results & { state: "complete"; message: string; clean: boolean })
   | { state: "cancelled" | "idle" }
   /** `token`: signing in, or that sign-in, didn't work. `download`: Chrome is missing, so offer a copy. */
   | { state: "error"; message: string; token?: boolean; download?: boolean };
@@ -70,12 +66,9 @@ export interface Desktop {
   collection_status(job: number): Promise<CollectionStatus>;
   cancel_collection(job: number): Promise<void>;
   keep_results(body: string, pictures?: Pictures): Promise<void>;
-  export_reports(body: string, pictures?: Pictures): Promise<string | null>;
-  initial_file(): Promise<string | null>;
-  initial_pictures?(): Promise<Pictures | null>;
-  discord_folder(choose: boolean): Promise<string | null>;
-  discord_output(): Promise<string>;
-  discord_pictures?(): Promise<Pictures | null>;
+  export_results(body: string, pictures?: Pictures): Promise<string | null>;
+  initial_results(): Promise<Results | null>;
+  open_folder(): Promise<(Results & { name: string }) | null>;
   save_snapshot(name: string, body: string): Promise<number>;
   list_snapshots(): Promise<Saved[]>;
   load_snapshot(id: number): Promise<string>;

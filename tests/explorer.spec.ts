@@ -194,11 +194,9 @@ test("search a large network while it is laid out", async ({ page }) => {
   await drawn(page);
 });
 
-test("desktop opens Discord results, and reloads the selected folder", async ({
-  page,
-}) => {
+test("open saved results at launch, then another folder", async ({ page }) => {
   await page.addInitScript(() => {
-    const output = (server: string) =>
+    const body = (server: string) =>
       JSON.stringify({
         [server]: {
           Alex: {
@@ -208,43 +206,39 @@ test("desktop opens Discord results, and reloads the selected folder", async ({
           },
         },
       });
-    const results = ["{", output("Updated"), output("Other")];
-    let folder = "output";
-    Object.defineProperty(window, "pywebview", {
-      value: {
-        api: {
-          initial_file: async () => output("Games"),
-          list_snapshots: async () => [],
-          discord_folder: async (choose: boolean) => {
-            if (choose) folder = "custom";
-            return folder;
-          },
-          discord_output: async () => results.shift(),
-        },
-      },
-    });
+    const folders = [
+      null,
+      { name: "broken", body: "{" },
+      { name: "other", body: body("Other") },
+    ];
+    const api = {
+      collection_options: async () => ({ output: "output", demo: false }),
+      initial_results: async () => ({ body: body("Games") }),
+      list_snapshots: async () => [],
+      open_folder: async () => folders.shift(),
+    };
+    Object.defineProperty(window, "pywebview", { value: { api } });
   });
   await page.reload();
   const source = page.locator(".source");
   const server = page.getByLabel("Server", { exact: true });
-  await expect(source).toHaveText("Discord output");
+  await expect(source).toHaveText("Your results");
   await expect(server).toContainText("Games");
   await tab(page, "List");
   const alex = page.getByRole("row", { name: /^Alex/ });
   await expect(alex).toContainText("Sam");
   await expect(alex).toContainText("Music");
-  await tab(page, "Graph");
   await source.click();
-  await page.getByText("Open latest").click();
+  const choose = page.getByRole("button", { name: "Choose folder" });
+  // Closing the folder window changes nothing.
+  await choose.click();
+  await expect(source).toHaveText("Your results");
+  await choose.click();
   await expect(page.getByRole("alert")).toContainText("not valid JSON");
-  await expect(server).toContainText("Games");
-  await page.getByText("Open latest").click();
-  await expect(server).toContainText("Updated");
-  await source.click();
-  await page.getByText("Choose folder").click();
+  await choose.click();
+  await expect(source).toHaveText("other");
+  await tab(page, "Graph");
   await expect(server).toContainText("Other");
-  await source.click();
-  await expect(page.locator("dialog")).toContainText("custom/server_info.json");
 });
 
 test("a network with viewerId lists what you share", async ({ page }) => {

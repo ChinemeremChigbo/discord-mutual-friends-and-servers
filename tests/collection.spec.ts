@@ -30,7 +30,7 @@ test.beforeEach(async ({ page }) => {
     Object.defineProperty(window, "pywebview", {
       value: {
         api: {
-          initial_file: async () => null,
+          initial_results: async () => null,
           collection_options: async () => ({
             output: "output",
             demo: false,
@@ -90,13 +90,13 @@ test.beforeEach(async ({ page }) => {
             (window as any).keptPictures = pictures;
           },
           list_snapshots: async () => [],
-          discord_folder: async () => "output",
-          discord_output: async () => {
+          open_folder: async () => {
             if ((window as any).missing)
               throw new Error("Could not find server_info.json.");
-            return body;
+            const { pictures } = window as any;
+            return { name: "My folder", body, pictures };
           },
-          export_reports: async (text: string, pictures: unknown) => {
+          export_results: async (text: string, pictures: unknown) => {
             (window as any).exported = pictures;
             return text === body ? "Saved-folder" : null;
           },
@@ -187,7 +187,7 @@ test("setup stays open until there are results to show", async ({ page }) => {
   await page.evaluate(() => {
     (window as any).missing = true;
   });
-  await dialog.getByText("Open latest").click();
+  await dialog.getByText("Choose folder").click();
   await expect(dialog.getByRole("alert")).toContainText("Could not find");
   await page.keyboard.press("Escape");
   await tryToLeave();
@@ -196,7 +196,7 @@ test("setup stays open until there are results to show", async ({ page }) => {
     (window as any).missing = false;
   });
   await dialog.getByText("Open saved results").click();
-  await dialog.getByText("Open latest").click();
+  await dialog.getByText("Choose folder").click();
   await expect(dialog).toHaveCount(0);
   await page.getByRole("button", { name: "List", exact: true }).click();
   await expect(page.getByRole("main")).toContainText("Sam");
@@ -206,7 +206,7 @@ test("setup stays open until there are results to show", async ({ page }) => {
   await expect(dialog).toHaveAccessibleName("Scan your servers");
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator(".source")).toHaveText("Discord output");
+  await expect(page.locator(".source")).toHaveText("My folder");
 });
 
 test("connect, choose servers, recover, scan and save", async ({ page }) => {
@@ -298,7 +298,7 @@ test("connect, choose servers, recover, scan and save", async ({ page }) => {
       .locator("header")
       .evaluate((el) => el.scrollWidth <= el.clientWidth),
   ).toBe(true);
-  await page.getByRole("button", { name: "Export reports" }).click();
+  await page.getByRole("button", { name: "Export results" }).click();
   await expect(page.getByRole("status")).toContainText("Saved-folder");
   await page.getByRole("button", { name: "Scan again" }).click();
   await dialog.getByRole("button", { name: "Use another account" }).click();
@@ -586,7 +586,7 @@ const pictures = { people: { Sam: code, Alex: code }, servers: {} };
 async function openSaved(page: Page) {
   const dialog = page.getByRole("dialog");
   await dialog.getByText("Open saved results").click();
-  await dialog.getByText("Open latest").click();
+  await dialog.getByText("Choose folder").click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('.graph[data-ready="true"]')).toBeVisible();
 }
@@ -594,7 +594,7 @@ async function openSaved(page: Page) {
 test("say when pictures can't load", async ({ page }) => {
   await page.route("https://cdn.discordapp.com/**", (route) => route.abort());
   await page.evaluate((pictures) => {
-    (window as any).pywebview.api.discord_pictures = async () => pictures;
+    (window as any).pictures = pictures;
   }, pictures);
   await openSaved(page);
   const banner = page.locator(".banner");
@@ -609,7 +609,7 @@ test("pictures go wherever the results go", async ({ page }) => {
     const view = window as any,
       saved: string[] = [];
     view.result = { pictures };
-    view.pywebview.api.discord_pictures = async () => pictures;
+    view.pictures = pictures;
     view.pywebview.api.list_snapshots = async () =>
       saved.map((_, i) => ({ id: i, name: "Copy", created: 0 }));
     view.pywebview.api.save_snapshot = async (_: string, body: string) =>
@@ -621,7 +621,7 @@ test("pictures go wherever the results go", async ({ page }) => {
     page.getByRole("button", { name: "List", exact: true }).click();
   const exported = async () => {
     await page.evaluate(() => ((window as any).exported = undefined));
-    await page.getByRole("button", { name: "Export reports" }).click();
+    await page.getByRole("button", { name: "Export results" }).click();
     await expect.poll(() => value("exported")).toEqual(pictures);
   };
   await openSaved(page);

@@ -2,15 +2,22 @@ import { useEffect, useState } from "react";
 import {
   FileJson,
   FolderOpen,
-  RefreshCw,
   History,
   Trash2,
   ChevronRight,
   Save,
 } from "lucide-react";
 import { Dialog, errorMessage, quantity } from "./ui";
-import { network, readData, type Network, type Pictures } from "./model";
-import { list, save, load, remove, type Saved, type Snapshot } from "./storage";
+import { network, readData, type Network } from "./model";
+import {
+  list,
+  save,
+  load,
+  remove,
+  type Results,
+  type Saved,
+  type Snapshot,
+} from "./storage";
 
 function difference(before: Network, after: Network) {
   const membership = (n: Network) =>
@@ -70,7 +77,7 @@ type Props = {
   close: () => void;
   restore: (s: Snapshot) => void;
   importFile: () => void;
-  openDiscord: (text: string, pictures?: Pictures) => void;
+  openResults: (results: Results & { name: string }) => void;
   setup: boolean;
 };
 export default function Library({
@@ -79,7 +86,7 @@ export default function Library({
   close,
   restore,
   importFile,
-  openDiscord,
+  openResults,
   setup,
 }: Props) {
   const [rows, setRows] = useState<Saved[]>([]),
@@ -91,22 +98,7 @@ export default function Library({
     before: Network;
   }>();
   const [saved, setSaved] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [folder, setFolder] = useState<string | null>(null);
   const desktop = window.pywebview?.api;
-  function loadOutput(chooseFolder: boolean) {
-    if (!desktop || loading) return;
-    setLoading(true);
-    void run(async () => {
-      if (chooseFolder) {
-        const selected = await desktop.discord_folder(true);
-        if (selected === null) return;
-        setFolder(selected);
-      }
-      const results = await desktop.discord_output();
-      openDiscord(results, (await desktop.discord_pictures?.()) ?? undefined);
-    }).finally(() => setLoading(false));
-  }
   async function run(action: () => Promise<void>) {
     try {
       setError("");
@@ -120,47 +112,33 @@ export default function Library({
   }
   useEffect(() => {
     void run(refresh);
-    if (desktop)
-      void run(async () => setFolder(await desktop.discord_folder(false)));
   }, []);
   return (
     <Dialog title={setup ? "Open saved results" : "Networks"} close={close}>
       <div className="btnline">
+        {desktop && (
+          <button
+            className="outline"
+            title="Open the folder that holds server_info.json"
+            onClick={() =>
+              run(async () => {
+                const results = await desktop.open_folder();
+                if (results) openResults(results);
+              })
+            }
+          >
+            <FolderOpen />
+            Choose folder
+          </button>
+        )}
         <button className="outline" onClick={importFile}>
           <FileJson />
           Import JSON
         </button>
       </div>
-      {desktop && (
-        <section>
-          <h3>Discord output</h3>
-          <p className="muted">
-            {folder !== null
-              ? `Read the latest results from ${folder}/server_info.json.`
-              : "Choose the folder containing server_info.json."}
-          </p>
-          <div className="btnline">
-            {folder !== null && (
-              <button
-                className="outline"
-                disabled={loading}
-                onClick={() => loadOutput(false)}
-              >
-                <RefreshCw />
-                Open latest
-              </button>
-            )}
-            <button
-              className="outline"
-              disabled={loading}
-              onClick={() => loadOutput(true)}
-            >
-              <FolderOpen />
-              Choose folder
-            </button>
-          </div>
-        </section>
-      )}
+      <p className="muted">
+        Open results from another folder, pictures included, or a single file.
+      </p>
       {error && <p role="alert">{error}</p>}
       {!setup && (
         <section>

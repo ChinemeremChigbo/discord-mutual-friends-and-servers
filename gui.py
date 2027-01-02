@@ -13,7 +13,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 from desktop_collection import Collection
-from results import MAX_BYTES, SERVER_INFO, check_size, read_network, read_pictures, save_results
+from results import MAX_BYTES, SERVER_INFO, check_size, read_results, save_results
 
 
 def app_directory() -> Path:
@@ -27,35 +27,33 @@ def app_directory() -> Path:
 class Desktop:
     """The functions the page can call. They accept the IDs of saved copies, never file paths."""
 
-    def __init__(self, directory: Path, initial: Path | None = None,
-                 output: Path | None = None, demo: bool = False):
+    def __init__(self, directory: Path, output: Path, initial: Path | None = None, demo: bool = False):
         self._directory = directory
-        self._initial = initial
         # Scans always save here, whichever folder is opened or exported to later.
-        self._results = output
         self._output = output
+        self._initial = initial
         self._demo = demo
         self._collection = Collection()
 
     def collection_options(self):
         return {
             "signedIn": self._collection.signed_in(),
-            "output": self._results.name if self._results else None,
+            "output": self._output.name,
             "demo": self._demo,
         }
 
-    def _results_folder(self):
-        if self._results.parent == self._directory:
+    def _output_folder(self):
+        if self._output.parent == self._directory:
             # Results name other people, so keep the app's own folder private to this user.
             self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        return self._results
+        return self._output
 
     def keep_results(self, body, pictures=None):
         """Remember results opened from setup, so the app starts with them next time."""
-        if self._results is None or (self._results / SERVER_INFO).exists():
+        if (self._output / SERVER_INFO).exists():
             return
         check_size(body)
-        save_results(self._results_folder(), body, pictures)
+        save_results(self._output_folder(), body, pictures)
 
     def connect_account(self, token, sign_in=False, download=False):
         return self._collection.connect_account(token, sign_in, download)
@@ -67,7 +65,7 @@ class Desktop:
         self._collection.forget_account()
 
     def scan_account(self, options):
-        return self._collection.scan_account(options, self._results_folder())
+        return self._collection.scan_account(options, self._output_folder())
 
     def collection_status(self, job):
         return self._collection.poll(job)
@@ -75,17 +73,19 @@ class Desktop:
     def cancel_collection(self, job):
         self._collection.cancel(job)
 
-    def export_reports(self, body, pictures=None):
+    def _choose_folder(self):
         import webview
 
-        check_size(body)
         result = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER)
-        if not result:
+        return Path(result if isinstance(result, str) else result[0]) if result else None
+
+    def export_results(self, body, pictures=None):
+        check_size(body)
+        parent = self._choose_folder()
+        if parent is None:
             return None
-        parent = Path(result if isinstance(result, str) else result[0])
         folder = Path(tempfile.mkdtemp(prefix=time.strftime("Mutuals-%Y-%m-%d-"), dir=parent))
         save_results(folder, body, pictures)
-        self._output = folder
         return folder.name
 
     @contextmanager
@@ -99,29 +99,12 @@ class Desktop:
             )
             yield db
 
-    def initial_file(self):
-        return read_network(self._initial) if self._initial else None
+    def initial_results(self):
+        return read_results(self._initial) if self._initial else None
 
-    def initial_pictures(self):
-        return read_pictures(self._initial.parent) if self._initial else None
-
-    def discord_pictures(self):
-        return read_pictures(self._output) if self._output is not None else None
-
-    def discord_folder(self, choose=False):
-        if choose:
-            import webview
-
-            result = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER)
-            if not result:
-                return None
-            self._output = Path(result if isinstance(result, str) else result[0])
-        return self._output.name if self._output is not None else None
-
-    def discord_output(self):
-        if self._output is None:
-            raise ValueError("Choose a Discord output folder first.")
-        return read_network(self._output / SERVER_INFO)
+    def open_folder(self):
+        folder = self._choose_folder()
+        return {"name": folder.name, **read_results(folder / SERVER_INFO)} if folder else None
 
     def list_snapshots(self):
         with self._database() as db:
@@ -215,7 +198,7 @@ def main(argv=None):
             raise RuntimeError("Missing UI bundle")
         return
     initial, output = startup_files(args)
-    api = Desktop(app_directory(), initial, output, args.demo)
+    api = Desktop(app_directory(), output, initial, args.demo)
     window = webview.create_window(
         "Mutuals", str(page), js_api=api,
         width=1340, height=855, min_size=(860, 600), background_color="#1C1C1B",
