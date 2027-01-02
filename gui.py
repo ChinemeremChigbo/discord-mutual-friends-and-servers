@@ -16,6 +16,7 @@ from account_collection import saved_token
 from desktop_collection import Collection
 from member_reports import summaries
 from output_paths import SERVER_INFO, default_output_path, normalize_output_path
+from pictures import read_pictures, write_pictures
 
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -66,7 +67,7 @@ class Desktop:
             self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         return self._results
 
-    def keep_results(self, body):
+    def keep_results(self, body, pictures=None):
         """Remember results opened from setup, so the app starts with them next time."""
         if self._results is None or (self._results / SERVER_INFO).exists():
             return
@@ -75,6 +76,7 @@ class Desktop:
         summaries(json.loads(body))
         folder = self._results_folder()
         folder.mkdir(parents=True, exist_ok=True)
+        write_pictures(folder, pictures)
         (folder / SERVER_INFO).write_text(body, encoding="utf-8")
 
     def connect_account(self, token, sign_in=False, download=False):
@@ -90,7 +92,7 @@ class Desktop:
     def cancel_collection(self, job):
         self._collection.cancel(job)
 
-    def export_reports(self, body):
+    def export_reports(self, body, pictures=None):
         import webview
 
         if not isinstance(body, str) or len(body.encode()) > MAX_BYTES:
@@ -105,6 +107,7 @@ class Desktop:
         # Publish server_info.json last so an interrupted export cannot be reopened as complete.
         for key, rows in reports.items():
             (folder / f"{key}.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+        write_pictures(folder, pictures)
         (folder / SERVER_INFO).write_text(body, encoding="utf-8")
         self._output = folder
         return folder.name
@@ -125,6 +128,12 @@ class Desktop:
 
     def initial_file(self):
         return read_network(self._initial) if self._initial else None
+
+    def initial_pictures(self):
+        return read_pictures(self._initial.parent) if self._initial else None
+
+    def discord_pictures(self):
+        return read_pictures(self._output) if self._output is not None else None
 
     def discord_folder(self, choose=False):
         if choose:

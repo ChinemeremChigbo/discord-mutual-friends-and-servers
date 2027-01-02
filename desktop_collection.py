@@ -45,9 +45,10 @@ class Collection:
             raise ValueError("Connect your account first.")
 
         def work(progress, check_cancel):
-            info, message, clean = scan_account(token, options, folder, progress, check_cancel)
+            info, pictures, message, clean = scan_account(token, options, folder, progress, check_cancel)
             self._account_token = None
-            return dict(state="complete", body=self._body(info), message=message, clean=clean)
+            return dict(state="complete", body=self._body(info), pictures=pictures, message=message,
+                        clean=clean)
 
         return self._begin(work)
 

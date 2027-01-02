@@ -94,7 +94,7 @@ def _number(value, message, minimum=0, exclusive=False):
 
 
 def scan_account(token, options, folder, progress, check_cancel):
-    """Return the scan as (server_info, message, clean), saving the four files to folder if given."""
+    """Return the scan as (server_info, pictures, message, clean), saving it to folder if given."""
     servers = options.get("servers")
     if not servers or not all(isinstance(key, str) and key.isdecimal() for key in servers):
         raise ValueError("Choose at least one server.")
@@ -175,7 +175,7 @@ def scan_account(token, options, folder, progress, check_cancel):
                 info, client.get_friends(info), client.get_mutual_friends(info, 2),
                 client.get_mutual_servers(info, 2), str(folder),
             )
-            message = f"{done} Saved four JSON files in {folder.name}."
+            message = f"{done} Saved your results in {folder.name}."
         except OSError:
             # Never lose a long scan to a full disk or read-only folder.
             problems.append(f"Could not write to {folder.name}. Use Export reports to save.")
@@ -184,4 +184,4 @@ def scan_account(token, options, folder, progress, check_cancel):
     if client.pace.limits:
         times = "once" if client.pace.limits == 1 else f"{client.pace.limits} times"
         notes.append(f"Discord asked us to slow down {times}.")
-    return info, " ".join([message, *notes, *problems]), not (problems or client.stopped)
+    return info, client.pictures, " ".join([message, *notes, *problems]), not (problems or client.stopped)
