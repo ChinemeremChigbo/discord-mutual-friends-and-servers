@@ -56,10 +56,21 @@ test("select, compare, follow a path and go back", async ({ page }) => {
 
 test("select someone in the graph, and show one server", async ({ page }) => {
   const panel = page.locator("aside");
-  const label = page.locator(".labels button:not(.off)").first();
-  const name = (await label.textContent())!;
-  await label.click();
-  await expect(panel.locator("h1")).toHaveText(name);
+  // Names and pictures are drawn in one canvas, so look for someone to point at.
+  const canvas = page.locator(".graph canvas");
+  const box = (await canvas.boundingBox())!;
+  const pointing = () =>
+    canvas.evaluate((element) => element.style.cursor === "pointer");
+  let found = false;
+  for (let y = 0.3; y < 0.8 && !found; y += 0.02)
+    for (let x = 0.3; x < 0.7 && !found; x += 0.02) {
+      await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
+      found = await pointing();
+    }
+  expect(found).toBe(true);
+  await page.mouse.down();
+  await page.mouse.up();
+  await expect(panel.locator("h1")).not.toBeEmpty();
   await expect(page.locator(".stage-foot")).toContainText(
     "52 people in 6 servers",
   );

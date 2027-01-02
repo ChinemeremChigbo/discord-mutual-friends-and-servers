@@ -315,49 +315,6 @@ kbd {
   text-align: center;
   color: var(--sub);
 }
-.labels {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-}
-.labels button {
-  position: absolute;
-  left: 0;
-  top: 0;
-  pointer-events: auto;
-  white-space: nowrap;
-  font-size: 12px;
-  line-height: 1.35;
-  color: var(--ink);
-  /* Keeps names readable over lines. */
-  text-shadow:
-    0 0 3px var(--bg),
-    0 0 3px var(--bg),
-    0 0 6px var(--bg);
-}
-.labels button {
-  transition:
-    opacity 0.2s,
-    visibility 0.2s;
-  @starting-style {
-    opacity: 0;
-  }
-}
-.labels .off {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-}
-.labels .server {
-  font-size: 13px;
-  font-weight: 600;
-}
-.labels .main {
-  font-size: 15px;
-  font-weight: 650;
-  color: var(--strong);
-}
 .stage-foot {
   position: absolute;
   left: 16px;
