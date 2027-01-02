@@ -86,8 +86,9 @@ test.beforeEach(async ({ page }) => {
           cancel_collection: async (value: number) => {
             (window as any).cancelled = value;
           },
-          keep_results: async (text: string) => {
+          keep_results: async (text: string, pictures: unknown) => {
             (window as any).kept = JSON.parse(text);
+            (window as any).keptPictures = pictures;
           },
           list_snapshots: async () => [],
           discord_folder: async () => "output",
@@ -96,8 +97,10 @@ test.beforeEach(async ({ page }) => {
               throw new Error("Could not find server_info.json.");
             return body;
           },
-          export_reports: async (text: string) =>
-            text === body ? "Saved-folder" : null,
+          export_reports: async (text: string, pictures: unknown) => {
+            (window as any).exported = pictures;
+            return text === body ? "Saved-folder" : null;
+          },
         },
       },
     });
@@ -636,4 +639,38 @@ test("say when pictures can't load", async ({ page }) => {
   await expect(banner).toContainText("Check your connection");
   await banner.getByRole("button", { name: "Dismiss" }).click();
   await expect(banner).toHaveCount(0);
+});
+
+test("pictures go wherever the results go", async ({ page }) => {
+  await page.route("https://cdn.discordapp.com/**", (route) => route.abort());
+  await page.evaluate((pictures) => {
+    const view = window as any,
+      saved: string[] = [];
+    view.result = { pictures };
+    view.pywebview.api.discord_pictures = async () => pictures;
+    view.pywebview.api.list_snapshots = async () =>
+      saved.map((_, i) => ({ id: i, name: "Copy", created: 0 }));
+    view.pywebview.api.save_snapshot = async (_: string, body: string) =>
+      saved.push(body);
+    view.pywebview.api.load_snapshot = async (id: number) => saved[id];
+  }, pictures);
+  const value = (key: string) => page.evaluate((k) => (window as any)[k], key);
+  const list = () =>
+    page.getByRole("button", { name: "List", exact: true }).click();
+  const exported = async () => {
+    await page.evaluate(() => ((window as any).exported = undefined));
+    await page.getByRole("button", { name: "Export reports" }).click();
+    await expect.poll(() => value("exported")).toEqual(pictures);
+  };
+  await openSaved(page);
+  expect(await value("keptPictures")).toEqual(pictures);
+  await list();
+  await exported();
+
+  const source = page.locator(".source");
+  await source.click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.locator(".snapshot .row").click();
+  await list();
+  await exported();
 });

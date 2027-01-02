@@ -307,6 +307,40 @@ class AccountTests(AccountCase):
         self.assertEqual(reports[0], ("Games", None))
         self.assertGreater(next(rate for server, rate in reports if server == "Music"), 0)
 
+    def test_limited_list_request_waits_and_tries_again(self):
+        answer = Mock(status=429, headers={"Retry-After": "7"})
+
+        async def limited(games, everyone):
+            raise discord.HTTPException(answer, {"code": 0, "message": "slow down"})
+
+        async def whole(games, everyone):
+            return everyone
+
+        waits = []
+
+        async def sleep(seconds, real=asyncio.sleep):
+            waits.append(seconds)
+            await real(0)
+
+        with patch("core.asyncio.sleep", sleep):
+            result, requests, _ = self.list_games(limited, whole)
+        self.assertIn(7, waits)
+        self.assertEqual(requests, ["list", "list"])
+        self.assertTrue(result["clean"], result)
+        self.assertEqual(set(json.loads(result["body"])["Games"]), {"sam#0", "alex#0"})
+
+    def test_missing_people_are_asked_for_again(self):
+        games = self.guilds[10]
+        everyone, games.members = games.members, games.members[:2]
+
+        async def chunk():
+            return everyone
+
+        games.chunk = chunk
+        self.connect()
+        result = self.wait(self.api.scan_account({**self.options(), "servers": ["10"]}))
+        self.assertEqual(set(json.loads(result["body"])["Games"]), {"sam#0", "alex#0"})
+
     def test_known_member_list_is_not_requested_again(self):
         # As in a real server of 16: listed while connecting, and a second request gets no list.
         self.guilds[10].chunked = True
@@ -446,15 +480,17 @@ class AccountTests(AccountCase):
     def test_export_creates_a_new_folder(self):
         body = json.dumps({"Games": {"Alex": {
             "is_friend": False, "mutual_friends": ["Sam"], "mutual_servers": ["Music"]}}})
+        pictures = {"people": {"Alex": "123456789012345678/" + "0" * 32}, "servers": {}}
         parent = self.folder.parent
         (parent / "friends.json").write_text("original")
         window = Mock()
         window.create_file_dialog.side_effect = [None, (str(parent),)]
         with patch.dict(sys.modules, webview=Mock(windows=[window])):
             self.assertIsNone(self.api.export_reports(body))
-            folder = parent / self.api.export_reports(body)
+            folder = parent / self.api.export_reports(body, pictures)
         self.assertEqual(len(list(folder.glob("*.json"))), 5)
         self.assertEqual(self.api.discord_output(), body)
+        self.assertEqual(self.api.discord_pictures(), pictures)
         self.assertEqual((parent / "friends.json").read_text(), "original")
         # A later scan must not replace the files that were just exported.
         self.connect()

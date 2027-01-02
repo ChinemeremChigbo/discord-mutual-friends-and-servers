@@ -35,6 +35,36 @@ describe("relationship model", () => {
       "p:103",
     ]);
   });
+  it("finds the shortest path, without going through the viewer", () => {
+    // You know everyone. a-b-c is the only way around you, and d has no other link.
+    const people = ["you", "a", "b", "c", "d"].map((id) => ({ id, name: id }));
+    const net = network(
+      readData({
+        version: 1,
+        viewerId: "you",
+        people,
+        servers: [{ id: "x", name: "Club" }],
+        memberships: [["a", "x"]],
+        friendships: [
+          ...["a", "b", "c", "d"].map((id) => ["you", id]),
+          ["a", "b"],
+          ["b", "c"],
+        ],
+      }),
+    );
+    const path = (a: string, b: string, friendsOnly?: boolean) =>
+      net.path(net.get(a), net.get(b), friendsOnly);
+    for (const friendsOnly of [false, true]) {
+      expect(path("p:a", "p:c", friendsOnly)).toEqual(["p:a", "p:b", "p:c"]);
+      expect(path("p:a", "p:d", friendsOnly)).toBeNull();
+      expect(path("p:a", "p:a", friendsOnly)).toEqual(["p:a"]);
+    }
+    expect(path("p:c", "s:x")).toEqual(["p:c", "p:b", "p:a", "s:x"]);
+    expect(path("p:c", "s:x", true)).toBeNull();
+    // Someone can still ask how they reach you.
+    expect(path("p:d", "p:you")).toEqual(["p:d", "p:you"]);
+    expect(path("p:d", "p:you", true)).toBeNull();
+  });
   it("handles disconnected graphs, arbitrary names, and unequal ID namespaces", () => {
     const net = network(
       readData({

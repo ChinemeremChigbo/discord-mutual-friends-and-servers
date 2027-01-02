@@ -1,4 +1,6 @@
 import argparse
+import json
+import re
 import sys
 import tempfile
 import unittest
@@ -7,6 +9,16 @@ from unittest.mock import Mock, patch
 
 from gui import Desktop, dock_icon, startup_files
 from main import main
+
+
+class BridgeTests(unittest.TestCase):
+    def test_every_function_the_page_calls_exists(self):
+        source = Path(__file__).resolve().parent.parent / "graph_ui/storage.ts"
+        listed = source.read_text(encoding="utf-8").split("export interface Desktop {")[1].split("\n}")[0]
+        called = set(re.findall(r"^  (\w+)\??\(", listed, re.M))
+        offered = {name for name in vars(Desktop) if not name.startswith("_")}
+        self.assertGreater(len(called), 10)
+        self.assertEqual(called - offered, set())
 
 
 class StorageTests(unittest.TestCase):
@@ -75,11 +87,14 @@ class StorageTests(unittest.TestCase):
         webview.windows = [window]
         window.create_file_dialog.side_effect = [(str(self.folder),), None]
         (self.folder / "server_info.json").write_text('{"Club": {}}')
+        pictures = {"people": {"Sam": "123456789012345678/" + "0" * 32}, "servers": {}}
+        (self.folder / "pictures.json").write_text(json.dumps(pictures))
         with patch.dict(sys.modules, webview=webview):
             self.assertIsNone(self.api.discord_folder())
             self.assertEqual(self.api.discord_folder(True), self.folder.name)
             self.assertIsNone(self.api.discord_folder(True))
             self.assertEqual(self.api.discord_output(), '{"Club": {}}')
+            self.assertEqual(self.api.discord_pictures(), pictures)
 
     def test_results_opened_from_setup_are_kept_once(self):
         folder = self.folder / "app" / "results"
