@@ -242,12 +242,13 @@ test("connect, choose servers and options, recover, scan and save", async ({
   await dialog.getByRole("button", { name: "Select all" }).click();
   await expect(dialog).toContainText("2 servers selected");
   await dialog.getByText("Continue").click();
-  await expect(dialog).toContainText("up to 20 hours for ~12,000 members");
+  await expect(dialog).toContainText("about 21 hours for ~12,000 members");
   await dialog.getByLabel("Seconds between members").fill("4");
   await dialog.getByLabel("Members per server").fill("250");
   await expect(dialog).toContainText(
-    "up to 37 minutes for 334 members, with a 5-minute pause after every 100",
+    "about 38 minutes for 334 members, with a 5-minute pause after every 100",
   );
+  await expect(dialog).toContainText("longer if Discord slows the scan");
   await dialog.getByLabel("Channels (optional)").fill("#general, help");
   if (process.env.PREVIEW) await page.screenshot({ path: "build/options.png" });
 
@@ -428,9 +429,9 @@ test("show server sizes and offer a limit before a long scan", async ({
 
   await row("10").getByRole("checkbox").check();
   await expect(dialog).toContainText("1 server selected · 84 members");
-  await expect(dialog).not.toContainText("could take");
+  await expect(dialog).not.toContainText("takes about");
   await row("20").getByRole("checkbox").check();
-  await expect(dialog).toContainText("This could take up to 20 hours.");
+  await expect(dialog).toContainText("This takes about 21 hours.");
   if (process.env.PREVIEW) await page.screenshot({ path: "build/servers.png" });
   // The buttons stay on screen in the smallest window.
   await expect(dialog.getByText("Continue")).toBeInViewport({ ratio: 1 });
@@ -440,18 +441,18 @@ test("show server sizes and offer a limit before a long scan", async ({
 
   await dialog.getByRole("button", { name: "Limit to 100 members" }).click();
   await expect(dialog).toContainText(
-    "Limited to 100 members per server. Takes up to 14 minutes.",
+    "Limited to 100 members per server. Takes about 15 minutes.",
   );
   if (process.env.PREVIEW) await page.screenshot({ path: "build/limited.png" });
   await dialog.getByRole("button", { name: "Remove limit" }).click();
-  await expect(dialog).toContainText("up to 20 hours");
+  await expect(dialog).toContainText("about 21 hours");
   await row("20").getByRole("checkbox").uncheck();
-  await expect(dialog).not.toContainText("could take");
+  await expect(dialog).not.toContainText("takes about");
   await row("20").getByRole("checkbox").check();
   await dialog.getByRole("button", { name: "Limit to 100 members" }).click();
   await dialog.getByText("Continue").click();
   await expect(dialog.getByLabel("Members per server")).toHaveValue("100");
-  await expect(dialog).toContainText("up to 14 minutes for 184 members, with");
+  await expect(dialog).toContainText("about 15 minutes for 184 members, with");
   await dialog.getByText("Start scan").click();
   await expect(dialog).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).selection.maxMembers)).toBe(

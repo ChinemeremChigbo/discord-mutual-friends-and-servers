@@ -12,6 +12,7 @@ import {
   BATCH,
   LONG,
   PAUSE,
+  REQUEST,
   activity,
   duration,
   estimate,
@@ -98,9 +99,10 @@ export default function Collect({
   ];
   const chosen = servers.filter((s) => selected.includes(s.id));
   const limit = Number(maxMembers) || undefined;
-  const full = estimate(chosen, Number(sleep));
-  const scan = estimate(chosen, Number(sleep), limit);
-  const pauses = scan.seconds > scan.members * Number(sleep);
+  const each = Number(sleep) + REQUEST;
+  const full = estimate(chosen, each);
+  const scan = estimate(chosen, each, limit);
+  const pauses = scan.members > BATCH;
   const limited = !!limit && (scan.members < full.members || !!full.unknown);
 
   function begin(signIn: boolean) {
@@ -467,8 +469,8 @@ export default function Collect({
                   {(limited || scan.seconds > LONG) && (
                     <p className="collect-note scan-note">
                       {limited
-                        ? `Limited to ${quantity(limit!, "member")} per server. Takes up to ${duration(scan.seconds)}.`
-                        : `This could take up to ${duration(scan.seconds)}.`}
+                        ? `Limited to ${quantity(limit!, "member")} per server. Takes about ${duration(scan.seconds)}.`
+                        : `This takes about ${duration(scan.seconds)}.`}
                       <button
                         type="button"
                         className="text"
@@ -515,14 +517,15 @@ export default function Collect({
                     ? "Below 3 seconds Discord tends to limit requests, which may lead to a ban. "
                     : ""}
                   {scan.members
-                    ? `Takes up to ${duration(scan.seconds)} for ${people(scan.members)}`
-                    : `1,000 members take about ${duration(estimate([{ id: "", name: "", members: 1000 }], Number(sleep)).seconds)}`}
+                    ? `Takes about ${duration(scan.seconds)} for ${people(scan.members)}`
+                    : `1,000 members take about ${duration(estimate([{ id: "", name: "", members: 1000 }], each).seconds)}`}
                   {(!scan.members || pauses) &&
                     `, with a ${PAUSE / 60}-minute pause after every ${BATCH} members`}
                   .
                   {!!scan.members &&
                     !!scan.unknown &&
-                    " Servers of unknown size take longer."}
+                    " Servers of unknown size add to this."}{" "}
+                  It can take longer if Discord slows the scan down.
                 </small>
                 <div className="scan-options">
                   <label>
