@@ -1,108 +1,51 @@
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft,
-  ArrowRight,
-  ScanSearch,
   ChevronDown,
-  Compass,
-  Lightbulb,
-  GitCompareArrows,
-  Search,
-  Upload,
-  Moon,
-  Sun,
-  Minus,
-  Plus,
-  Maximize,
-  Download,
-  RotateCcw,
-  Orbit,
-  Network as GraphIcon,
-  Users,
-  X,
   CircleHelp,
+  Download,
+  Maximize,
+  Minus,
+  Moon,
+  Plus,
+  Search,
+  Sun,
+  X,
 } from "lucide-react";
-import logo from "./logo.svg";
-import {
-  network,
-  readData,
-  type Positions,
-  type Pair,
-  type Network,
-} from "./model";
+import { network, readData, type Network, type Pictures } from "./model";
 import { demo } from "./demo";
+import { Dialog, errorMessage, quantity, Row, type View } from "./ui";
 import {
-  centered,
-  Dialog,
-  errorMessage,
-  overview,
-  quantity,
-  Row,
-  type View,
-} from "./ui";
-import { exportPNG, type CollectionOptions, type Snapshot } from "./storage";
+  exportPNG,
+  keepTheme,
+  savedTheme,
+  type CollectionOptions,
+  type Snapshot,
+} from "./storage";
 import Collect from "./Collect";
 import Library from "./Library";
-import Members from "./Members";
+import List from "./List";
 import { reportServers } from "./reports";
-import MapView from "./Map";
 import Sidebar from "./Sidebar";
-import Universe, { type UniverseControl } from "./Universe";
+import Graph, { around, between } from "./Graph";
+import type { GraphControl } from "./scene";
 
 const initial = network(demo());
-function startingView(net: Network, sample: boolean): View {
-  const first = reportServers(net, sample)[0];
-  return first
-    ? { tab: "Members", id: first.id, mode: "map", camera: centered }
-    : overview(net, sample);
-}
-type Modal = "search" | "networks" | "help" | "collect" | 0 | 1;
-type Analysis = {
-  net: Network;
-  clusters: Record<string, number>;
-  positions?: Positions;
-  failed?: boolean;
-};
-const emptyClusters = {};
-function useAnalysis(net: Network) {
-  const [state, setState] = useState<Analysis>();
-  useEffect(() => {
-    const worker = new Worker(
-      new URL("./analysis.worker.ts", import.meta.url),
-      { type: "module" },
-    );
-    const payload = {
-      ids: [...net.nodes.keys()],
-      edges: net.graph.mapEdges((_, __, a, b): Pair => [a, b]),
-    };
-    worker.onmessage = ({ data }) =>
-      setState((old) => ({
-        clusters: emptyClusters,
-        ...(old?.net === net ? old : {}),
-        ...data,
-        net,
-      }));
-    worker.onerror = () =>
-      setState({ net, clusters: emptyClusters, failed: true });
-    worker.postMessage(payload);
-    return () => worker.terminate();
-  }, [net]);
-  return state?.net === net
-    ? state
-    : { clusters: emptyClusters, net, positions: undefined, failed: false };
-}
+const home: View = { tab: "Graph" };
+type Modal = "search" | "networks" | "help" | "collect";
 
 export default function App() {
   const [net, setNet] = useState(initial),
     [sample, setSample] = useState(true),
     [name, setName] = useState("Demo network");
-  const [v, setView] = useState<View>(() => startingView(initial, true));
-  const servers = useMemo(() => reportServers(net, sample), [net, sample]);
+  const [v, setView] = useState<View>(home);
   const [past, setPast] = useState<View[]>([]),
     [future, setFuture] = useState<View[]>([]);
-  const [pins, setPins] = useState<Positions>({});
-  const [dark, setDark] = useState(false),
-    [people, setPeople] = useState(true);
+  const [within, setWithin] = useState<string>();
+  const [dark, setDark] = useState(savedTheme() !== "light");
+  /** This computer can't draw the graph, so only the list is offered. */
+  const [flat, setFlat] = useState(false);
+  const [offline, setOffline] = useState(false),
+    [hushed, setHushed] = useState(false);
   const [modal, setModal] = useState<Modal>(),
     [query, setQuery] = useState("");
   const [notice, setNotice] = useState<{
@@ -117,10 +60,8 @@ export default function App() {
   const [collection, setCollection] = useState<CollectionOptions>();
   // Without results the made-up network is only a backdrop, and setup stays open over it.
   const needsSetup = sample && !!collection && !collection.demo;
-  const file = useRef<HTMLInputElement>(null),
-    canvas = useRef<HTMLDivElement>(null);
-  const universe = useRef<UniverseControl | null>(null);
-  const { clusters, positions, failed } = useAnalysis(net);
+  const file = useRef<HTMLInputElement>(null);
+  const graph = useRef<GraphControl | null>(null);
   const close = () => {
     setModal(undefined);
     setQuery("");
@@ -142,92 +83,41 @@ export default function App() {
     setView(future[0]);
     setFuture(future.slice(1));
   }
-  function open(id: string, focus = false) {
-    const mode = focus
-      ? "focus"
-      : v.mode === "universe"
-        ? "universe"
-        : net.get(id).kind === "person"
-          ? "focus"
-          : "map";
-    if (v.id === id && !v.other && v.mode === mode && v.tab === "Explore")
-      return;
-    visit({
-      tab: "Explore",
-      mode,
-      id,
-      camera: v.mode === mode && mode === "map" ? v.camera : centered,
-      sigma: v.sigma,
-    });
+  function open(id: string) {
+    if (v.comparing && v.id && v.id !== id)
+      return visit({ tab: "Graph", id: v.id, other: id });
+    if (v.tab === "Graph" && v.id === id && !v.other) return;
+    visit({ tab: "Graph", id });
   }
   function pair(a: string, b: string) {
-    if (net.get(a).kind !== "server" || net.get(b).kind !== "server")
-      return compare(a, b);
-    visit({
-      tab: "Explore",
-      mode: "map",
-      id: a,
-      other: b,
-      camera: v.mode === "map" ? v.camera : centered,
-    });
+    visit({ tab: "Graph", id: a, other: b });
   }
-  function compare(a?: string, b?: string) {
-    visit({
-      tab: "Compare",
-      mode:
-        a && b ? "path" : a ? "focus" : net.servers.length ? "map" : "universe",
-      id: a,
-      other: b,
-      camera: centered,
-    });
+  function startScan() {
+    setNotice(undefined);
+    setModal("collect");
   }
-  function home() {
-    visit(overview(net, sample));
+  function unselect() {
+    if (v.id) visit(home);
   }
-  function zoom(factor: number) {
-    if (v.mode === "universe") return universe.current?.zoom(factor);
-    const z = Math.max(0.35, Math.min(4.5, v.camera.zoom * factor));
-    setView({
-      ...v,
-      camera: {
-        zoom: z,
-        x: (v.camera.x * z) / v.camera.zoom,
-        y: (v.camera.y * z) / v.camera.zoom,
-      },
-    });
-  }
-  function fit() {
-    if (v.mode === "universe") return universe.current?.reset();
-    setView({ ...v, camera: centered });
-  }
-  function change(
-    next: Network,
-    title: string,
-    isSample: boolean,
-    saved?: Snapshot,
-    graphFirst = false,
-  ) {
-    const start = graphFirst
-      ? overview(next, isSample)
-      : startingView(next, isSample);
+  function change(next: Network, title: string, isSample: boolean) {
     setNet(next);
     setName(title);
     setSample(isSample);
-    setPins(saved?.layout.pins ?? {});
-    setView({ ...start, camera: saved?.layout.camera ?? centered });
+    setWithin(undefined);
+    setOffline(false);
+    setHushed(false);
+    setView(flat ? { tab: "List" } : home);
     setPast([]);
     setFuture([]);
     setNotice(undefined);
     close();
   }
-  function importText(raw: string, title: string, graphFirst = false) {
-    const next = network(readData(JSON.parse(raw)));
+  function importText(raw: string, title: string, pictures?: Pictures) {
+    const next = network(readData(JSON.parse(raw), pictures));
     change(
       next,
       next.data.legacy ? "Discord output" : title.slice(0, 160),
       false,
-      undefined,
-      graphFirst,
     );
     return next;
   }
@@ -235,7 +125,10 @@ export default function App() {
     const results = opened.data.serverInfo;
     if (needsSetup && results)
       void attempt(() =>
-        window.pywebview!.api.keep_results(JSON.stringify(results)),
+        window.pywebview!.api.keep_results(
+          JSON.stringify(results),
+          opened.data.pictures,
+        ),
       );
   }
   async function attempt(operation: () => Promise<void>) {
@@ -256,10 +149,9 @@ export default function App() {
         const api = window.pywebview!.api;
         const options = await api.collection_options?.();
         try {
-          const graphFirst = await api.start_in_graph?.();
           const text = await api.initial_file();
-          if (text !== null) importText(text, "Local network", graphFirst);
-          else if (graphFirst) setView(overview(initial, true));
+          const pictures = (await api.initial_pictures?.()) ?? undefined;
+          if (text !== null) importText(text, "Local network", pictures);
         } finally {
           // Last, so setup doesn't appear for a moment before saved results open.
           setCollection(options);
@@ -296,9 +188,9 @@ export default function App() {
       } else if (e.key === "Escape") {
         if (notice) setNotice(undefined);
         else back();
-      } else if (e.key === "Home" && v.tab !== "Members") {
+      } else if (e.key === "Home" && v.tab === "Graph") {
         e.preventDefault();
-        fit();
+        graph.current?.reset();
       } else if (e.altKey && e.key === "ArrowLeft") {
         e.preventDefault();
         back();
@@ -312,66 +204,55 @@ export default function App() {
   });
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const exclude = modal === 0 ? v.other : modal === 1 ? v.id : undefined;
     return [...net.servers, ...net.people]
       .filter(
         (i) =>
-          i.id !== exclude &&
+          i.id !== net.viewer &&
+          !(v.comparing && i.id === v.id) &&
           (i.name.toLowerCase().includes(q) ||
             i.id.slice(2).toLowerCase() === q),
       )
       .slice(0, 60);
-  }, [query, net, modal, v.id, v.other]);
+  }, [query, net, v.comparing, v.id]);
   function choose(id: string) {
     close();
-    if (modal === 0) compare(id, v.other);
-    else if (modal === 1) compare(v.id ?? id, v.id ? id : undefined);
-    else open(id, true);
+    open(id);
   }
-  const isMap = v.mode === "map",
-    isUniverse = v.mode === "universe";
-  const active = v.id && net.get(v.id);
-  const title = isUniverse
-    ? "Universe"
-    : v.mode === "path"
-      ? "Connection path"
-      : isMap
-        ? "Server map"
-        : active
-          ? active.name
-          : "Connections";
-  const tabActions = {
-    Members: () => {
-      const server = servers.find((s) => s.id === v.id) ?? servers[0];
-      visit({ tab: "Members", mode: "map", id: server.id, camera: centered });
-    },
-    Explore: home,
-    Discover: () =>
-      visit({
-        tab: "Discover",
-        mode: net.servers.length ? "map" : "universe",
-        camera: centered,
-      }),
-    Compare: () => compare(v.id, v.other),
-  };
-  const nav = [Users, Compass, Lightbulb, GitCompareArrows];
-  const snapshot = {
+  const lit = useMemo(() => {
+    if (!v.id) return undefined;
+    const item = net.get(v.id);
+    return v.other
+      ? between(net, item, net.get(v.other), v.friendsOnly)
+      : around(net, item);
+  }, [net, v.id, v.other, v.friendsOnly]);
+  const details = v.tab === "Graph" && !!v.id;
+  const servers = useMemo(() => reportServers(net, sample), [net, sample]);
+  const serverChoice = net.servers.length > 1 && (
+    <select
+      aria-label="Server"
+      value={within ?? ""}
+      onChange={(e) => {
+        setWithin(e.target.value || undefined);
+        if (v.id) setView({ tab: v.tab });
+      }}
+    >
+      <option value="">All servers</option>
+      {(servers.length ? servers : net.servers).map((s) => (
+        <option key={s.id} value={s.id}>
+          {s.name}
+        </option>
+      ))}
+    </select>
+  );
+  const snapshot: Snapshot = {
     data: net.data.serverInfo ?? net.data,
+    pictures: net.data.pictures,
     name,
     sample,
-    layout: { pins, camera: isMap ? v.camera : centered },
   };
-  const detailsTitle =
-    v.tab === "Explore"
-      ? v.other
-        ? "Server overlap"
-        : active
-          ? active.kind + " details"
-          : "Network"
-      : "Insights";
   return (
     <div
-      className={"app" + (dark ? " dark" : "")}
+      className={"app" + (dark ? "" : " light")}
       data-source={sample ? "demo" : net.data.legacy ? "discord" : "local"}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
@@ -381,7 +262,17 @@ export default function App() {
     >
       <header>
         <div className="brand">
-          <img src={logo} alt="" />
+          <svg viewBox="-7 -1 110 66" aria-hidden="true">
+            <path
+              fill="currentColor"
+              d="M48 8.5a32 32 0 1 0 0 47 32 32 0 0 1 0-47z"
+            />
+            <path
+              fill="currentColor"
+              opacity=".55"
+              d="M48 8.5a32 32 0 1 1 0 47 32 32 0 0 0 0-47z"
+            />
+          </svg>
           Mutuals
         </div>
         <button
@@ -393,20 +284,21 @@ export default function App() {
           <ChevronDown size={15} />
         </button>
         <nav>
-          {(Object.keys(tabActions) as View["tab"][]).map((tab, i) => {
-            if (tab === "Members" && !servers.length) return null;
-            const Icon = nav[i];
-            return (
-              <button
-                key={tab}
-                aria-current={v.tab === tab ? "page" : undefined}
-                onClick={tabActions[tab]}
-              >
-                <Icon />
-                {tab}
-              </button>
-            );
-          })}
+          {(["Graph", "List"] as const).map((tab) => (
+            <button
+              key={tab}
+              aria-current={v.tab === tab ? "page" : undefined}
+              disabled={flat && tab === "Graph"}
+              title={
+                flat && tab === "Graph"
+                  ? "This computer can't show 3D graphics."
+                  : undefined
+              }
+              onClick={() => v.tab !== tab && visit({ ...v, tab })}
+            >
+              {tab}
+            </button>
+          ))}
         </nav>
         <div className="right">
           <button
@@ -415,27 +307,31 @@ export default function App() {
             onClick={() => setModal("search")}
           >
             <Search />
-            <span>Search network</span>
-            <kbd>{navigator.platform.includes("Mac") ? "⌘" : "Ctrl"} K</kbd>
+            <span>Search</span>
+            <kbd>{navigator.platform.includes("Mac") ? "⌘" : "Ctrl "}K</kbd>
           </button>
           <button
-            className={collection ? "icon" : "primary"}
-            aria-label="Import"
-            title="Import JSON"
-            onClick={importFile}
+            className="icon"
+            aria-label={dark ? "Light theme" : "Dark theme"}
+            title={dark ? "Light theme" : "Dark theme"}
+            onClick={() => {
+              setDark(!dark);
+              keepTheme(dark ? "light" : "dark");
+            }}
           >
-            <Upload />
-            {!collection && "Import"}
+            {dark ? <Sun /> : <Moon />}
+          </button>
+          <button
+            className="icon"
+            aria-label="Help"
+            title="Help"
+            onClick={() => setModal("help")}
+          >
+            <CircleHelp />
           </button>
           {collection && (
-            <button
-              className="primary"
-              onClick={() => {
-                setNotice(undefined);
-                setModal("collect");
-              }}
-            >
-              <ScanSearch /> {sample ? "Scan" : "Scan again"}
+            <button className="primary" onClick={startScan}>
+              {sample ? "Scan" : "Scan again"}
             </button>
           )}
           <input
@@ -448,240 +344,138 @@ export default function App() {
               e.target.value = "";
             }}
           />
-          <button
-            className="icon"
-            aria-label={dark ? "Light theme" : "Dark theme"}
-            onClick={() => setDark(!dark)}
-          >
-            {dark ? <Sun /> : <Moon />}
-          </button>
         </div>
       </header>
-      {v.tab === "Members" && active ? (
-        <Members
-          key={JSON.stringify([name, active.id])}
+      <div className="stage" hidden={v.tab !== "Graph"}>
+        {!flat && (
+          <Graph
+            net={net}
+            dark={dark}
+            lit={lit}
+            within={within}
+            inset={details && window.innerWidth > 800 ? 372 : 0}
+            paused={v.tab !== "Graph"}
+            select={(id) => (id ? open(id) : unselect())}
+            control={graph}
+            noPictures={() => setOffline(true)}
+            failed={() => {
+              setFlat(true);
+              setView({ tab: "List" });
+              setNotice({
+                message:
+                  "This computer can't show the 3D graph, so Mutuals opened the list.",
+              });
+            }}
+          />
+        )}
+        {offline && !hushed && (
+          <div className={"banner" + (details ? " beside" : "")} role="status">
+            Profile pictures couldn’t load. Check your connection.
+            <button
+              className="icon"
+              aria-label="Dismiss"
+              onClick={() => setHushed(true)}
+            >
+              <X />
+            </button>
+          </div>
+        )}
+        {details && (
+          <Sidebar
+            key={[v.id, v.other].join("|")}
+            net={net}
+            v={v}
+            open={open}
+            pair={pair}
+            compare={() => visit({ ...v, comparing: true })}
+            search={() => setModal("search")}
+            filter={(friendsOnly) => setView({ ...v, friendsOnly })}
+            close={unselect}
+            back={past.length ? back : undefined}
+            forward={future.length ? forward : undefined}
+          />
+        )}
+        <div className="stage-foot">
+          {serverChoice}
+          <span>
+            {within
+              ? quantity(net.size(net.get(within)), "person")
+              : quantity(net.people.length - Number(!!net.viewer), "person") +
+                " in " +
+                quantity(net.servers.length, "server")}
+          </span>
+          {net.viewer && (
+            <span className="key">
+              <i /> Your friends
+            </span>
+          )}
+          <span className="key">
+            <i className="server" /> Servers
+          </span>
+        </div>
+        <div className={"tools" + (details ? " beside" : "")}>
+          <button
+            className="icon"
+            aria-label="Zoom out"
+            title="Zoom out"
+            onClick={() => graph.current?.zoom(0.75)}
+          >
+            <Minus />
+          </button>
+          <button
+            className="icon"
+            aria-label="Zoom in"
+            title="Zoom in"
+            onClick={() => graph.current?.zoom(1.35)}
+          >
+            <Plus />
+          </button>
+          <button
+            className="icon"
+            aria-label="Fit view"
+            title="Fit view (Home)"
+            onClick={() => graph.current?.reset()}
+          >
+            <Maximize />
+          </button>
+          <button
+            className="icon"
+            aria-label="Save picture"
+            title="Save a picture of the graph"
+            onClick={() =>
+              attempt(async () => {
+                if (graph.current) await exportPNG(graph.current.picture());
+              })
+            }
+          >
+            <Download />
+          </button>
+        </div>
+      </div>
+      {v.tab === "List" && (
+        <List
           net={net}
-          sample={sample}
-          servers={servers}
-          server={active}
-          select={(id) => visit({ ...v, id })}
+          server={within ? net.get(within) : undefined}
+          choices={serverChoice}
           open={open}
-          help={() => setModal("help")}
+          pair={pair}
           exportReports={
             collection && net.data.serverInfo
               ? () =>
                   attempt(async () => {
                     const folder = await window.pywebview!.api.export_reports(
                       JSON.stringify(net.data.serverInfo),
+                      net.data.pictures,
                     );
                     if (folder)
                       setNotice({
-                        message: "Saved four JSON files in " + folder,
+                        message: "Saved your results in " + folder,
                         success: true,
                       });
                   })
               : undefined
           }
         />
-      ) : (
-        <main>
-          <div className="stage">
-            <div className="stage-head">
-              <div className="history">
-                <button
-                  className="icon"
-                  aria-label="Back"
-                  disabled={!past.length}
-                  onClick={back}
-                >
-                  <ArrowLeft />
-                </button>
-                <button
-                  className="icon"
-                  aria-label="Forward"
-                  disabled={!future.length}
-                  onClick={forward}
-                >
-                  <ArrowRight />
-                </button>
-              </div>
-              <div className="map-title">
-                <h1>{title}</h1>
-                <span>
-                  {quantity(net.servers.length, "server")} ·{" "}
-                  {quantity(net.people.length, "person")}
-                </span>
-              </div>
-              <div className="seg">
-                <button
-                  aria-pressed={isMap}
-                  disabled={!net.servers.length}
-                  onClick={home}
-                >
-                  <GraphIcon />
-                  Map
-                </button>
-                <button
-                  aria-pressed={isUniverse}
-                  onClick={() =>
-                    visit({
-                      tab: v.tab === "Discover" ? "Discover" : "Explore",
-                      mode: "universe",
-                      camera: centered,
-                    })
-                  }
-                >
-                  <Orbit />
-                  Universe
-                </button>
-              </div>
-            </div>
-            <div className="canvas" ref={canvas}>
-              {isUniverse ? (
-                <Universe
-                  net={net}
-                  positions={positions}
-                  clusters={clusters}
-                  dark={dark}
-                  selected={v.id}
-                  failed={!!failed}
-                  control={universe}
-                  select={(id) => open(id)}
-                  camera={v.sigma}
-                  onCamera={(sigma) =>
-                    setView((old) =>
-                      old.mode === "universe" ? { ...old, sigma } : old,
-                    )
-                  }
-                />
-              ) : (
-                <MapView
-                  key={v.mode}
-                  net={net}
-                  v={v}
-                  pins={pins}
-                  dark={dark}
-                  sample={sample}
-                  showPeople={people}
-                  camera={(camera) => setView({ ...v, camera })}
-                  pin={(id, pos) => setPins({ ...pins, [id]: pos })}
-                  open={open}
-                  pair={pair}
-                />
-              )}
-            </div>
-            <div className="stage-foot">
-              <div className="toolset">
-                <button
-                  className="icon"
-                  aria-label="Zoom out"
-                  onClick={() => zoom(0.8)}
-                >
-                  <Minus />
-                </button>
-                {!isUniverse && (
-                  <button className="scale" title="Reset zoom" onClick={fit}>
-                    {Math.round(v.camera.zoom * 100)}%
-                  </button>
-                )}
-                <button
-                  className="icon"
-                  aria-label="Zoom in"
-                  onClick={() => zoom(1.25)}
-                >
-                  <Plus />
-                </button>
-                <button
-                  className="icon"
-                  aria-label="Fit view"
-                  title="Fit view (Home)"
-                  onClick={fit}
-                >
-                  <Maximize />
-                </button>
-                {isMap && Object.keys(pins).length > 0 && (
-                  <button
-                    className="icon"
-                    title="Reset server positions"
-                    aria-label="Reset server positions"
-                    onClick={() => {
-                      setPins({});
-                      fit();
-                    }}
-                  >
-                    <RotateCcw />
-                  </button>
-                )}
-              </div>
-              {isMap ? (
-                <div className="legend">
-                  <button
-                    aria-pressed={people}
-                    onClick={() => setPeople(!people)}
-                    title="Show or hide member dots"
-                  >
-                    <Users />
-                    Members
-                  </button>
-                  <span>
-                    <i>3</i>Shared members
-                  </span>
-                </div>
-              ) : (
-                <span className="legend">
-                  {isUniverse
-                    ? "Colour by community"
-                    : "Solid · membership   /   Dashed · friendship"}
-                </span>
-              )}
-              <div className="toolset">
-                {!isUniverse && (
-                  <button
-                    className="icon"
-                    title="Export map image"
-                    aria-label="Export PNG"
-                    onClick={() =>
-                      attempt(async () => {
-                        await exportPNG(canvas.current!);
-                      })
-                    }
-                  >
-                    <Download />
-                  </button>
-                )}
-                <button
-                  className="icon"
-                  aria-label="Help"
-                  onClick={() => setModal("help")}
-                >
-                  <CircleHelp />
-                </button>
-              </div>
-            </div>
-          </div>
-          <aside key={[v.tab, v.mode, v.id, v.other].join("|")}>
-            <div className="eyebrow">{detailsTitle}</div>
-            <Sidebar
-              net={net}
-              v={v}
-              open={open}
-              pair={pair}
-              compare={compare}
-              pick={setModal}
-              sample={sample}
-              clusters={clusters}
-              filter={(friendsOnly) =>
-                setView({ ...v, friendsOnly, camera: centered })
-              }
-            />
-            {net.data.legacy && (
-              <p className="muted legacy">
-                Legacy data uses names as IDs. Some memberships may be missing.
-                Overlap excludes you.
-              </p>
-            )}
-          </aside>
-        </main>
       )}
       {notice && !needsSetup && (
         <div className="notice" role={notice.success ? "status" : "alert"}>
@@ -695,11 +489,8 @@ export default function App() {
           </button>
         </div>
       )}
-      {(modal === "search" || typeof modal === "number") && (
-        <Dialog
-          title={modal === "search" ? "Search network" : "Choose a connection"}
-          close={close}
-        >
+      {modal === "search" && (
+        <Dialog title={v.comparing ? "Compare with" : "Search"} close={close}>
           <input
             className="query"
             autoFocus
@@ -715,17 +506,13 @@ export default function App() {
               <Row
                 key={item.id}
                 item={item}
-                sample={sample}
                 open={choose}
                 sub={
-                  item.kind +
-                  " · " +
-                  (sample
-                    ? quantity(
-                        item.people.size,
-                        item.kind === "person" ? "friend" : "member",
-                      )
-                    : item.id.slice(2))
+                  item.kind === "server"
+                    ? quantity(net.size(item), "member")
+                    : [...item.servers]
+                        .map((id) => net.get(id).name)
+                        .join(", ") || undefined
                 }
               />
             ))}
@@ -737,12 +524,14 @@ export default function App() {
         <Collect
           api={window.pywebview!.api}
           options={collection}
+          remember={(signedIn) => setCollection({ ...collection, signedIn })}
+          scanned={Object.keys(net.data.serverInfo ?? {})}
           problem={needsSetup ? notice?.message : undefined}
           openSaved={needsSetup ? () => setModal("networks") : undefined}
           close={close}
-          complete={(body, message, success) => {
-            importText(body, "Discord output");
-            setNotice({ message, success });
+          complete={({ body, pictures, message, clean }) => {
+            importText(body, "Discord output", pictures);
+            setNotice({ message, success: clean });
           }}
         />
       )}
@@ -753,51 +542,49 @@ export default function App() {
           close={close}
           setup={needsSetup}
           restore={(s) => {
-            const next = network(readData(s.data));
-            change(next, s.name, s.sample, s);
+            const next = network(readData(s.data, s.pictures));
+            change(next, s.name, s.sample);
             keep(next);
           }}
           importFile={importFile}
-          openDiscord={(text) => keep(importText(text, "Discord output"))}
+          openDiscord={(text, pictures) =>
+            keep(importText(text, "Discord output", pictures))
+          }
         />
       )}
       {modal === "help" && (
-        <Dialog title="Exploring Mutuals" close={close}>
-          <p>
-            In Members, choose a server to see your friends and members who
-            share friends or other servers with you. Select a name to explore
-            their connections. Press Escape to return.
-          </p>
-          <p>
-            Select a server or an overlap count to see who’s connected. Select a
-            person or double-click a server to focus. Drag servers to pin them.
-          </p>
-          <p>
-            Scroll to zoom, drag the background to pan, press Home to reset the
-            view, or Escape to go back. Use Ctrl/⌘ K to find anyone.
-          </p>
-          <p>
-            Map previews up to 16 servers and 24 member dots per server. Open
-            Universe to see the whole network. Colours there indicate detected
-            communities.
-          </p>
-          <p>
-            Import a Mutuals JSON file or server_info.json. On desktop, open the
-            network menu to choose a Discord output folder or reload its latest
-            results. These actions work offline.
-          </p>
-          {collection && (
-            <p>
-              Choose Scan again to refresh your results or scan other servers.
-              It reads your friends, mutual friends and mutual servers from
-              Discord. Use Export reports to save the latest results in a new
-              folder.
-            </p>
-          )}
-          <p>
-            Open the network menu beside the logo to save a local snapshot or
-            view changes.
-          </p>
+        <Dialog title="Using Mutuals" close={close}>
+          <dl>
+            <dt>Look around</dt>
+            <dd>
+              Drag to turn the graph, scroll to zoom and right-click drag to
+              move it. Press Home to fit everything in view.
+            </dd>
+            <dt>Select</dt>
+            <dd>
+              Select a person or server to see who it connects to. Press{" "}
+              {navigator.platform.includes("Mac") ? "⌘" : "Ctrl "}K to find
+              anyone, and Escape to go back.
+            </dd>
+            <dt>Compare</dt>
+            <dd>
+              Select someone, choose Compare, then select a second person or
+              server to see what they share and the path between them.
+            </dd>
+            <dt>What you see</dt>
+            <dd>
+              People are round and in colour, and larger with more connections.
+              Servers are square and grey until you point at them. A ring marks
+              your friends. You aren’t shown, as you connect to everyone.
+            </dd>
+            <dt>Your results</dt>
+            <dd>
+              Choose the network name at the top to save, import or open
+              results. They stay on this computer.
+              {collection &&
+                " Choose Scan again to refresh them or scan other servers."}
+            </dd>
+          </dl>
         </Dialog>
       )}
     </div>

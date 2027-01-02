@@ -1,7 +1,9 @@
 import { UndirectedGraph } from "graphology";
 import { bidirectional } from "graphology-shortest-path/unweighted";
+import { isPicture } from "./pictures";
 
-export type Entry = { id: string; name: string };
+/** `picture` is Discord's code for a profile picture or server icon. */
+export type Entry = { id: string; name: string; picture?: string };
 export type Pair = [string, string];
 export type ServerInfo = Record<
   string,
@@ -14,6 +16,11 @@ export type ServerInfo = Record<
     }
   >
 >;
+/** Picture codes by name, as a scan saves them beside its results. */
+export type Pictures = {
+  people: Record<string, string>;
+  servers: Record<string, string>;
+};
 export interface Dataset {
   version: 1;
   people: Entry[];
@@ -23,6 +30,7 @@ export interface Dataset {
   viewerId?: string;
   legacy?: boolean;
   serverInfo?: ServerInfo;
+  pictures?: Pictures;
 }
 export type Entity = Entry & {
   kind: "person" | "server";
@@ -56,7 +64,11 @@ function entries(values: unknown, key: string) {
     );
     check(!ids.has(v.id), "Duplicate ID in " + key + ": " + v.id);
     ids.add(v.id);
-    return { id: v.id, name: v.name };
+    return {
+      id: v.id,
+      name: v.name,
+      ...(isPicture(v.picture) && { picture: v.picture }),
+    };
   });
 }
 function pairs(values: unknown, key: string): Pair[] {
@@ -71,7 +83,16 @@ function pairs(values: unknown, key: string): Pair[] {
 }
 
 // Old exports use names as identity. Separate namespaces avoid mistaking a server for a person.
-function legacyData(raw: Record<string, unknown>): Dataset {
+function legacyData(
+  raw: Record<string, unknown>,
+  pictures?: Pictures,
+): Dataset {
+  const picture = (kind: keyof Pictures, name: string) => {
+    const all = pictures?.[kind];
+    return all && Object.hasOwn(all, name) && isPicture(all[name])
+      ? { picture: all[name] }
+      : {};
+  };
   const users = new Set<string>(),
     guilds = new Set<string>();
   const memberships: Pair[] = [],
@@ -129,19 +150,29 @@ function legacyData(raw: Record<string, unknown>): Dataset {
     viewerId: viewer,
     legacy: true,
     serverInfo,
+    pictures,
     people: [
       { id: viewer, name: "You" },
-      ...Array.from(users, (name) => ({ id: "name:" + name, name })),
+      ...Array.from(users, (name) => ({
+        id: "name:" + name,
+        // Discord gives everyone with a modern username the number 0.
+        name: name.replace(/#0$/, "") || name,
+        ...picture("people", name),
+      })),
     ],
-    servers: Array.from(guilds, (name) => ({ id: name, name })),
+    servers: Array.from(guilds, (name) => ({
+      id: name,
+      name,
+      ...picture("servers", name),
+    })),
     memberships,
     friendships,
   };
 }
 
-export function readData(input: unknown): Dataset {
+export function readData(input: unknown, pictures?: Pictures): Dataset {
   check(object(input), "Choose a JSON object containing a network.");
-  if (typeof input.version !== "number") return legacyData(input);
+  if (typeof input.version !== "number") return legacyData(input, pictures);
   check(
     input.version === 1,
     "Unsupported file version. Expected Mutuals version 1.",
@@ -171,11 +202,12 @@ export function network(data: Dataset) {
   const graph = new UndirectedGraph({ allowSelfLoops: false });
   const nodes = new Map<string, Entity>();
   function group(values: Entry[], kind: Entity["kind"]) {
-    return values.map(({ id, name }, index) => {
+    return values.map(({ id, name, picture }, index) => {
       const node: Entity = {
         id: (kind === "person" ? "p:" : "s:") + id,
         kind,
         name,
+        picture,
         index,
         people: new Set(),
         servers: new Set(),
@@ -242,15 +274,26 @@ export function network(data: Dataset) {
     (a, b) => b.shared.length - a.shared.length || b.similarity - a.similarity,
   );
   let friendshipGraph: UndirectedGraph | undefined;
+  let others: UndirectedGraph | undefined;
   function path(a: Entity, b: Entity, friendsOnly = false) {
-    if (!friendsOnly) return bidirectional(graph, a.id, b.id);
+    // You connect to everyone, so a path through you would say nothing.
+    const mine = a.id === viewer || b.id === viewer;
+    if (!friendsOnly) {
+      if (!viewer || mine) return bidirectional(graph, a.id, b.id);
+      if (!others) {
+        others = graph.copy() as UndirectedGraph;
+        others.dropNode(viewer);
+      }
+      return bidirectional(others, a.id, b.id);
+    }
     if (a.kind !== "person" || b.kind !== "person") return null;
     if (!friendshipGraph) {
       friendshipGraph = new UndirectedGraph();
       for (const p of people) friendshipGraph.addNode(p.id);
       for (const p of people)
         for (const friend of p.people)
-          if (p.id < friend) friendshipGraph.addEdge(p.id, friend);
+          if (p.id < friend && p.id !== viewer && friend !== viewer)
+            friendshipGraph.addEdge(p.id, friend);
     }
     return bidirectional(friendshipGraph, a.id, b.id);
   }
@@ -283,5 +326,3 @@ export function network(data: Dataset) {
   };
 }
 export type Network = ReturnType<typeof network>;
-export type Point = { x: number; y: number };
-export type Positions = Record<string, Point>;

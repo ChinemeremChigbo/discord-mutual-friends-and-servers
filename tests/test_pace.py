@@ -140,7 +140,7 @@ class ScanPaceTests(AccountCase):
     def test_partial_results_are_saved_if_there_are_no_others(self):
         tries = self.crowd(9, lambda *_: refusal(401) if len(tries) > 2 else None)
         result = self.scan()
-        self.assertIn("Saved four JSON files", result["message"])
+        self.assertIn("Saved your results", result["message"])
         self.assertEqual(len(json.loads((self.folder / "server_info.json").read_text())["Games"]), 2)
 
     def test_scattered_failures_do_not_stop_the_scan(self):

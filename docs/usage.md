@@ -30,7 +30,7 @@ Open **Mutuals** or [run it from source](../README.md#run-from-source). Without 
    | Members per server | No limit | Stops after this many members in each server. Your friends are read first. |
    | Channels | None | Up to five channel names to read the member list from. Servers without them use the default channels. |
    | Member list timeout | 0 | The longest to wait for a member list, in seconds. 0 waits for as long as members keep arriving. |
-   | Save results for next time | On | Replaces the four JSON files in the results folder, which the app opens at launch. From source this is `output`. The installed app uses its own `results` folder. |
+   | Save results for next time | On | Replaces the five JSON files in the results folder, which the app opens at launch. From source this is `output`. The installed app uses its own `results` folder. |
 
 4. **Scan.** The bar follows time and shows about how long is left, using the speed measured so far. The app pauses for five minutes after every 100 members, so 1,000 members take about an hour and a half. If Discord stops sending a server’s member list for a minute, the app tries another way to read it, then carries on with the members it has and tells you the list was incomplete.
 
@@ -38,11 +38,13 @@ Open **Mutuals** or [run it from source](../README.md#run-from-source). Without 
 
    Keep the app open until the scan finishes. **Cancel** discards the run. The finished scan reports any profiles or servers it couldn’t read.
 
-Without kick, ban or role permissions in a server, Discord may leave offline members out of the list. The token stays in memory until the scan finishes and is sent only to Discord. It is never saved in reports or snapshots.
+Without kick, ban or role permissions in a server, Discord may leave offline members out of the list. The app remembers your sign-in until you quit, so **Scan again** goes straight to choosing servers. The token stays in memory, is sent only to Discord and is never saved in reports or snapshots. **Use another account** on the server step makes the app forget it sooner, without signing you out of Discord.
+
+`pictures.json` holds the Discord IDs and picture codes of people and servers that have a picture, not the pictures themselves. The app loads those from Discord’s image server when it shows them, so Discord can see your internet address then, as it does when you use Discord. Without a connection you see initials instead.
 
 If the app says that Discord ended your session, check your email and Discord for a security notice, then get a new token from your browser. Repeated attempts may get your account suspended.
 
-**Members** opens when the scan finishes. Choose **Export reports** to create a new subfolder containing all four JSON files, or save a snapshot from the network menu.
+The graph opens when the scan finishes. In **List**, choose **Export reports** to create a new subfolder containing all five JSON files, or save a snapshot from the network menu.
 
 ![Scan progress for the second of two servers](collecting.png)
 
@@ -75,7 +77,7 @@ After [building the desktop app](../README.md#run-from-source), run `python gui.
 
 ## Scan from the command line
 
-Run `python main.py` to scan with your account. Put [your token](../README.md#find-your-token) in `.env` as `TOKEN`, or add `--get_token` to sign in with Chrome. It writes `server_info.json`, `friends.json`, `mutual_friends.json` and `mutual_servers.json` to `output`. To limit the scan to named servers and choose a folder, run
+Run `python main.py` to scan with your account. Put [your token](../README.md#find-your-token) in `.env` as `TOKEN`, or add `--get_token` to sign in with Chrome. It writes `server_info.json`, `friends.json`, `mutual_friends.json`, `mutual_servers.json` and `pictures.json` to `output`. To limit the scan to named servers and choose a folder, run
 
 ```sh
 python main.py -i "Games" "Music" -o "/path/to/output" -v 3

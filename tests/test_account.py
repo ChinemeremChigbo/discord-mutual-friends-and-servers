@@ -21,14 +21,15 @@ from account_collection import TokenNeeded, TokenRefused, account_servers, scan_
 from core import MyClient, run_client
 from get_token import _open, sign_in_with
 from gui import Desktop
+from pictures import read_pictures, write_pictures
 
 
 class FakeMember(Fake):
     __hash__ = object.__hash__
 
 
-def member(key, name):
-    return FakeMember(id=key, name=name, discriminator="0")
+def member(key, name, avatar=None):
+    return FakeMember(id=key, name=name, discriminator="0", avatar=avatar)
 
 
 class FakeGuild:
@@ -101,7 +102,8 @@ class AccountCase(unittest.TestCase):
             raise discord.LoginFailure("Improper token has been passed.")
 
     async def fetch_guilds(self, client=None):
-        return [Fake(id=g.id, name=g.name, approximate_member_count=g.approximate_member_count)
+        return [Fake(id=g.id, name=g.name, icon=getattr(g, "icon", None),
+                     approximate_member_count=g.approximate_member_count)
                 for g in self.guilds.values()]
 
     def wait(self, job):
@@ -118,6 +120,54 @@ class AccountCase(unittest.TestCase):
     def options(self, **changes):
         return dict(servers=["10", "20"], channels=[], sleep=0.001, timeout=0, maxMembers=None,
                     save=True, **changes)
+
+
+class PictureTests(AccountCase):
+    def test_pictures_are_saved_without_asking_discord_for_more(self):
+        sam_id, games_id, ines_id = 10**17 + 2, 10**17 + 10, 10**17 + 9
+        look = Fake(key="a" * 32)
+        games = self.guilds[10]
+        games.id, games.icon = games_id, Fake(key="a_" + "b" * 32)
+        self.guilds = {games_id: games}
+        ines = member(ines_id, "ines", look)  # A mutual friend who isn't in a scanned server.
+        sam = member(sam_id, "sam", look)
+        games.members = [sam, member(3, "alex"), member(5, "odd", Fake(key="https://example.com/x"))]
+        empty = Fake(mutual_friends=[ines], mutual_guilds=[])
+        games.profiles = {sam_id: empty, 3: empty, 5: empty}
+        asked = []
+        fetch = games.fetch_member_profile
+
+        async def count(key, **options):
+            asked.append(key)
+            return await fetch(key, **options)
+
+        games.fetch_member_profile = count
+        self.connect()
+        result = self.wait(self.api.scan_account({**self.options(), "servers": [str(games_id)]}))
+        self.assertEqual(result["state"], "complete", result)
+        expected = {
+            "people": {"sam#0": f"{sam_id}/" + "a" * 32, "ines#0": f"{ines_id}/" + "a" * 32},
+            "servers": {"Games": f"{games_id}/a_" + "b" * 32},
+        }
+        self.assertEqual(result["pictures"], expected)
+        self.assertEqual(sorted(asked), [3, 5, sam_id])
+        self.assertEqual(json.loads((self.folder / "pictures.json").read_text()), expected)
+        # The results keep their format, so older versions still open them.
+        self.assertEqual(set(json.loads((self.folder / "server_info.json").read_text())), {"Games"})
+        self.assertEqual(self.api.discord_pictures(), expected)
+
+    def test_only_discord_codes_are_read_or_written(self):
+        good = "123456789012345678/" + "0" * 32
+        write_pictures(self.folder.parent, {
+            "people": {"Sam": good, "Bob": "https://example.com/a.png", "Al": 4, "Ann": good + "/../x"},
+            "servers": ["Games"], "other": {"x": good},
+        })
+        self.assertEqual(read_pictures(self.folder.parent), {"people": {"Sam": good}, "servers": {}})
+        nothing = {"people": {}, "servers": {}}
+        for body in ("not json", "[]", '{"people": 3}'):
+            (self.folder.parent / "pictures.json").write_text(body)
+            self.assertEqual(read_pictures(self.folder.parent), nothing)
+        self.assertEqual(read_pictures(self.folder / "missing"), nothing)
 
 
 class AccountTests(AccountCase):
@@ -143,8 +193,62 @@ class AccountTests(AccountCase):
         self.assertEqual(json.loads((self.folder / "mutual_friends.json").read_text())["Games"],
                          [["alex#0", 1]])
         self.assertEqual(json.loads(self.api.discord_output()), info)
+
+    def test_sign_in_is_remembered_until_the_app_quits(self):
+        self.assertIs(self.api.collection_options()["signedIn"], False)
+        for ask in (self.api.reconnect_account, lambda: self.api.scan_account(self.options())):
+            with self.assertRaisesRegex(ValueError, "Connect"):
+                ask()
+        servers = self.connect()["servers"]
+        self.assertEqual(self.wait(self.api.scan_account(self.options()))["state"], "complete")
+
+        options = self.api.collection_options()
+        self.assertIs(options["signedIn"], True)
+        again = self.wait(self.api.reconnect_account())
+        self.assertEqual(again, {"state": "ready", "servers": servers})
+        self.assertNotIn("fake-account", str((options, again)))
+        self.assertEqual(self.wait(self.api.scan_account(self.options()))["state"], "complete")
+        for file in self.folder.parent.rglob("*"):
+            if file.is_file():
+                self.assertNotIn(b"fake-account", file.read_bytes())
+        # Opening the app again starts without it.
+        self.assertIs(Desktop(self.folder, output=self.folder).collection_options()["signedIn"], False)
+
+        self.api.forget_account()
+        self.assertIs(self.api.collection_options()["signedIn"], False)
         with self.assertRaisesRegex(ValueError, "Connect"):
-            self.api.scan_account(self.options())
+            self.api.reconnect_account()
+
+    def test_only_a_refusal_forgets_the_sign_in(self):
+        refused = discord.LoginFailure("Improper token has been passed.")
+        for name, ask in (("login", self.api.reconnect_account),
+                          ("start", lambda: self.api.scan_account(self.options()))):
+            with self.subTest(name):
+                self.connect()
+                with patch.object(discord.Client, name, side_effect=TimeoutError()):
+                    self.assertIn("Could not reach", self.wait(ask())["message"])
+                self.assertIs(self.api.collection_options()["signedIn"], True)
+                with patch.object(discord.Client, name, side_effect=refused):
+                    state = self.wait(ask())
+                self.assertIs(state["token"], True)
+                self.assertIn("ended your session", state["message"])
+                self.assertIs(self.api.collection_options()["signedIn"], False)
+
+    def test_forgetting_while_connecting_stays_forgotten(self):
+        started, release = Event(), Event()
+
+        def slow(token, check_cancel):
+            started.set()
+            release.wait(5)
+            return []
+
+        with patch("desktop_collection.account_servers", side_effect=slow):
+            self.api.connect_account("fake-account")
+            started.wait(5)
+            self.api.forget_account()
+            release.set()
+            self.api._collection._thread.join(5)
+        self.assertIs(self.api.collection_options()["signedIn"], False)
 
     def list_games(self, *answers):
         """Scan Games while its list requests behave as given, and return (result, requests, statuses)."""
@@ -349,7 +453,7 @@ class AccountTests(AccountCase):
         with patch.dict(sys.modules, webview=Mock(windows=[window])):
             self.assertIsNone(self.api.export_reports(body))
             folder = parent / self.api.export_reports(body)
-        self.assertEqual(len(list(folder.glob("*.json"))), 4)
+        self.assertEqual(len(list(folder.glob("*.json"))), 5)
         self.assertEqual(self.api.discord_output(), body)
         self.assertEqual((parent / "friends.json").read_text(), "original")
         # A later scan must not replace the files that were just exported.

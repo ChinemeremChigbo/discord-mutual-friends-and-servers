@@ -1,18 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  ArrowRight,
-  Check,
-  CircleUser,
-  LoaderCircle,
-  Server as ServerIcon,
-  Settings2,
-} from "lucide-react";
+import { ArrowRight, Check, LoaderCircle } from "lucide-react";
 import { Dialog, errorMessage, quantity } from "./ui";
-import type { CollectionOptions, Desktop, Loading, Server } from "./storage";
+import type {
+  CollectionOptions,
+  CollectionStatus,
+  Desktop,
+  Loading,
+  Server,
+} from "./storage";
 import {
   BATCH,
   LONG,
   PAUSE,
+  REQUEST,
   activity,
   duration,
   estimate,
@@ -24,27 +24,34 @@ import {
 import tokenPicture from "./token.png";
 import "./collect.css";
 
+type Complete = Extract<CollectionStatus, { state: "complete" }>;
 const steps = ["Connect", "Servers", "Options"];
 
 type Props = {
   api: Desktop;
   options: CollectionOptions;
+  /** Note whether the app has a sign-in it can use again. */
+  remember: (signedIn: boolean) => void;
   problem?: string;
   /** Set when there are no results yet. Setup then stays open until there are. */
   openSaved?: () => void;
   close: () => void;
-  complete: (body: string, message: string, clean: boolean) => void;
+  /** Names of the servers in the open results, ticked to start with. */
+  scanned: string[];
+  complete: (result: Complete) => void;
 };
 
 export default function Collect({
   api,
   options,
+  remember,
   problem,
   openSaved,
+  scanned,
   close,
   complete,
 }: Props) {
-  const { savedToken, output } = options;
+  const { savedToken, signedIn, output } = options;
   const [sleep, setSleep] = useState("3");
   const [timeout, setTimeoutValue] = useState("0");
   const [maxMembers, setMaxMembers] = useState("");
@@ -61,12 +68,21 @@ export default function Collect({
   const [selected, setSelected] = useState<string[]>([]);
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState<Loading>();
+  const [loading, setLoading] = useState<Loading | undefined>(
+    signedIn ? { state: "running" } : undefined,
+  );
   const [bar, setBar] = useState(0);
   const active = useRef<{ job?: number } | null>(null);
   const submit = useRef<HTMLButtonElement>(null);
-  // Enter should sign in, not press the first button in the dialog.
-  useEffect(() => submit.current?.focus(), []);
+  // Enter signs in straight away. The outline waits until someone uses the keyboard.
+  useEffect(
+    () => submit.current?.focus({ focusVisible: false } as FocusOptions),
+    [],
+  );
+  // With a remembered sign-in, setup starts at choosing servers.
+  useEffect(() => {
+    if (signedIn) void run();
+  }, []);
   useEffect(() => {
     if (problem) setError(problem);
   }, [problem]);
@@ -83,12 +99,14 @@ export default function Collect({
   ];
   const chosen = servers.filter((s) => selected.includes(s.id));
   const limit = Number(maxMembers) || undefined;
-  const full = estimate(chosen, Number(sleep));
-  const scan = estimate(chosen, Number(sleep), limit);
-  const pauses = scan.seconds > scan.members * Number(sleep);
+  const each = Number(sleep) + REQUEST;
+  const full = estimate(chosen, each);
+  const scan = estimate(chosen, each, limit);
+  const pauses = scan.members > BATCH;
   const limited = !!limit && (scan.members < full.members || !!full.unknown);
 
   function begin(signIn: boolean) {
+    if (step === 0 && signedIn) return api.reconnect_account();
     if (step === 0) return api.connect_account(token.trim(), signIn, offer);
     return api.scan_account({
       servers: selected,
@@ -108,11 +126,23 @@ export default function Collect({
     setStep(next);
   }
 
+  async function changeAccount() {
+    try {
+      await api.forget_account();
+    } catch (e) {
+      return setError(errorMessage(e));
+    }
+    remember(false);
+    setServers([]);
+    setSelected([]);
+    go(0);
+  }
+
   async function run(signIn = false) {
     if (active.current) return;
     setError("");
     if (step === 1) return go(2);
-    if (step === 0 && !signIn && !savedToken && !token.trim())
+    if (step === 0 && !signedIn && !signIn && !savedToken && !token.trim())
       return setError("Enter your token or sign in to Discord.");
     const request: { job?: number } = {};
     active.current = request;
@@ -144,18 +174,29 @@ export default function Collect({
           if (signIn && status.token) {
             setOffer(false);
             setUseToken(true);
+          } else if (status.token) {
+            // Discord ended the session, so the earlier sign-in is no use any more.
+            remember(false);
+            setServers([]);
+            setStep(0);
           }
         }
         if (status.state === "ready") {
           setServers(status.servers);
-          setSelected(
-            selected.filter((id) => status.servers.some((s) => s.id === id)),
+          setToken("");
+          remember(true);
+          const kept = status.servers.filter((s) =>
+            selected.length
+              ? selected.includes(s.id)
+              : // Servers sharing a name are saved with their ID.
+                scanned.includes(s.name) ||
+                scanned.includes(`${s.name} (${s.id})`),
           );
+          setSelected(kept.map((s) => s.id));
           setSearch("");
           go(1);
         }
-        if (status.state === "complete")
-          complete(status.body, status.message, status.clean);
+        if (status.state === "complete") complete(status);
         return;
       }
     } catch (e) {
@@ -180,6 +221,7 @@ export default function Collect({
     setStopping(false);
     active.current = null;
     if (current.job) void api.cancel_collection(current.job);
+    if (step === 0 && signedIn && !openSaved) return close();
     setLoading(undefined);
     setError(
       openSaved
@@ -188,7 +230,6 @@ export default function Collect({
     );
   }
 
-  const Icon = [CircleUser, ServerIcon, Settings2][step];
   return (
     <Dialog
       title={openSaved ? "Set up Mutuals" : "Scan your servers"}
@@ -270,14 +311,19 @@ export default function Collect({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void run(step === 0 && !useToken);
+              void run(step === 0 && !signedIn && !useToken);
             }}
           >
             <h3>
-              <Icon size={18} />
               {["Connect your account", "Choose servers", "Scan options"][step]}
             </h3>
-            {step === 0 && (
+            {step === 0 && signedIn && (
+              <p>
+                You’re signed in to Discord. Mutuals remembers this until you
+                quit.
+              </p>
+            )}
+            {step === 0 && !signedIn && (
               <>
                 <p>
                   Reads your friends, mutual friends and mutual servers directly
@@ -351,23 +397,10 @@ export default function Collect({
                     delete it after you sign in.
                   </p>
                 )}
-                <button
-                  type="button"
-                  className="text"
-                  onClick={() => {
-                    setError("");
-                    setOffer(false);
-                    setUseToken(!useToken);
-                  }}
-                >
-                  {useToken
-                    ? "Sign in with Chrome instead"
-                    : "Use a token instead"}
-                </button>
                 <p className="collect-note">
                   Discord doesn’t allow automated user accounts and may suspend
                   yours. Your {useToken ? "token" : "sign-in"} stays in memory
-                  and is sent only to Discord.
+                  until you quit Mutuals, and is sent only to Discord.
                 </p>
               </>
             )}
@@ -436,8 +469,8 @@ export default function Collect({
                   {(limited || scan.seconds > LONG) && (
                     <p className="collect-note scan-note">
                       {limited
-                        ? `Limited to ${quantity(limit!, "member")} per server. Takes up to ${duration(scan.seconds)}.`
-                        : `This could take up to ${duration(scan.seconds)}.`}
+                        ? `Limited to ${quantity(limit!, "member")} per server. Takes about ${duration(scan.seconds)}.`
+                        : `This takes about ${duration(scan.seconds)}.`}
                       <button
                         type="button"
                         className="text"
@@ -484,14 +517,15 @@ export default function Collect({
                     ? "Below 3 seconds Discord tends to limit requests, which may lead to a ban. "
                     : ""}
                   {scan.members
-                    ? `Takes up to ${duration(scan.seconds)} for ${people(scan.members)}`
-                    : `1,000 members take about ${duration(estimate([{ id: "", name: "", members: 1000 }], Number(sleep)).seconds)}`}
+                    ? `Takes about ${duration(scan.seconds)} for ${people(scan.members)}`
+                    : `1,000 members take about ${duration(estimate([{ id: "", name: "", members: 1000 }], each).seconds)}`}
                   {(!scan.members || pauses) &&
                     `, with a ${PAUSE / 60}-minute pause after every ${BATCH} members`}
                   .
                   {!!scan.members &&
                     !!scan.unknown &&
-                    " Servers of unknown size take longer."}
+                    " Servers of unknown size add to this."}{" "}
+                  It can take longer if Discord slows the scan down.
                 </small>
                 <div className="scan-options">
                   <label>
@@ -546,25 +580,55 @@ export default function Collect({
               >
                 {step ? "Back" : openSaved ? "Open saved results" : "Cancel"}
               </button>
-              <button
-                ref={submit}
-                type="submit"
-                className="primary"
-                disabled={step > 0 && !selected.length}
-              >
-                {
-                  [
-                    useToken
-                      ? "Connect"
-                      : offer
-                        ? "Download Chrome"
-                        : "Sign in with Chrome",
-                    "Continue",
-                    "Start scan",
-                  ][step]
-                }
-                <ArrowRight />
-              </button>
+              <div className="collect-next">
+                <button
+                  ref={submit}
+                  type="submit"
+                  className="primary"
+                  disabled={step > 0 && !selected.length}
+                >
+                  {
+                    [
+                      signedIn
+                        ? error
+                          ? "Try again"
+                          : "Continue"
+                        : useToken
+                          ? "Connect"
+                          : offer
+                            ? "Download Chrome"
+                            : "Sign in with Chrome",
+                      "Continue",
+                      "Start scan",
+                    ][step]
+                  }
+                  <ArrowRight />
+                </button>
+                {step < 2 && signedIn && (
+                  <button
+                    type="button"
+                    className="text"
+                    onClick={changeAccount}
+                  >
+                    Use another account
+                  </button>
+                )}
+                {step === 0 && !signedIn && (
+                  <button
+                    type="button"
+                    className="text"
+                    onClick={() => {
+                      setError("");
+                      setOffer(false);
+                      setUseToken(!useToken);
+                    }}
+                  >
+                    {useToken
+                      ? "Sign in with Chrome instead"
+                      : "Use a token instead"}
+                  </button>
+                )}
+              </div>
             </div>
           </form>
         )}

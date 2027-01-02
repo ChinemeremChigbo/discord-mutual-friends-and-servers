@@ -16,6 +16,7 @@ from account_collection import saved_token
 from desktop_collection import Collection
 from member_reports import summaries
 from output_paths import SERVER_INFO, default_output_path, normalize_output_path
+from pictures import read_pictures, write_pictures
 
 MAX_BYTES = 32 * 1024 * 1024
 
@@ -56,6 +57,7 @@ class Desktop:
     def collection_options(self):
         return {
             "savedToken": bool(saved_token()),
+            "signedIn": self._collection.signed_in(),
             "output": self._results.name if self._results else None,
             "demo": self._demo,
         }
@@ -66,7 +68,7 @@ class Desktop:
             self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         return self._results
 
-    def keep_results(self, body):
+    def keep_results(self, body, pictures=None):
         """Remember results opened from setup, so the app starts with them next time."""
         if self._results is None or (self._results / SERVER_INFO).exists():
             return
@@ -75,10 +77,17 @@ class Desktop:
         summaries(json.loads(body))
         folder = self._results_folder()
         folder.mkdir(parents=True, exist_ok=True)
+        write_pictures(folder, pictures)
         (folder / SERVER_INFO).write_text(body, encoding="utf-8")
 
     def connect_account(self, token, sign_in=False, download=False):
         return self._collection.connect_account(token, sign_in, download)
+
+    def reconnect_account(self):
+        return self._collection.reconnect_account()
+
+    def forget_account(self):
+        self._collection.forget_account()
 
     def scan_account(self, options):
         save = self._results is not None and options.get("save")
@@ -90,7 +99,7 @@ class Desktop:
     def cancel_collection(self, job):
         self._collection.cancel(job)
 
-    def export_reports(self, body):
+    def export_reports(self, body, pictures=None):
         import webview
 
         if not isinstance(body, str) or len(body.encode()) > MAX_BYTES:
@@ -105,6 +114,7 @@ class Desktop:
         # Publish server_info.json last so an interrupted export cannot be reopened as complete.
         for key, rows in reports.items():
             (folder / f"{key}.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+        write_pictures(folder, pictures)
         (folder / SERVER_INFO).write_text(body, encoding="utf-8")
         self._output = folder
         return folder.name
@@ -125,6 +135,12 @@ class Desktop:
 
     def initial_file(self):
         return read_network(self._initial) if self._initial else None
+
+    def initial_pictures(self):
+        return read_pictures(self._initial.parent) if self._initial else None
+
+    def discord_pictures(self):
+        return read_pictures(self._output) if self._output is not None else None
 
     def discord_folder(self, choose=False):
         if choose:
@@ -242,7 +258,7 @@ def main(argv=None):
     api = Desktop(app_directory(), initial, output, args.graph, args.demo)
     window = webview.create_window(
         "Mutuals", str(page), js_api=api,
-        width=1340, height=855, min_size=(860, 600), background_color="#F7F8FC",
+        width=1340, height=855, min_size=(860, 600), background_color="#1C1C1B",
         hidden=args.verify_ui,
     )
     window.events.closed += api._collection.shutdown
@@ -251,8 +267,15 @@ def main(argv=None):
     def verify_ui():
         nonlocal verified, state
         selector = ".app:not([data-source=demo])" if initial else ".app[data-source=demo]"
-        target = "dialog .collect" if not (initial or args.demo) else ":is(.members .lists, .graph-node, .universe)"
+        target = "dialog .collect" if not (initial or args.demo) else ".graph[data-ready=true] canvas"
+        started = time.monotonic()
         try:
+            # pywebview gives up after 20 seconds, but a busy computer can take longer to start.
+            while not window.events.loaded.wait(1):
+                if time.monotonic() - started > 90:
+                    state = "never loaded"
+                    return
+            print(f"The page loaded after {time.monotonic() - started:.1f} seconds", flush=True)
             for _ in range(300):
                 time.sleep(0.15)
                 if window.evaluate_js(
@@ -260,6 +283,7 @@ def main(argv=None):
                     f" && document.querySelector('{selector} {target}'))"
                 ):
                     verified = True
+                    print(f"The app was ready after {time.monotonic() - started:.1f} seconds", flush=True)
                     return
             state = window.evaluate_js(
                 "JSON.stringify({url: location.href, page: document.readyState, seen: document.visibilityState,"

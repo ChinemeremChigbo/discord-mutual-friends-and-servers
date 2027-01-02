@@ -14,6 +14,7 @@ import discord
 
 from output_paths import DEFAULT_OUTPUT_DIR, SERVER_INFO, default_output_path, normalize_output_path
 from pace import LimitListener, Pace
+from pictures import code, write_pictures
 
 
 def resource_path(relative_path: str) -> str:
@@ -87,6 +88,7 @@ class MyClient(discord.Client):
         self.scan_started = False
         self.scan_error: Optional[Exception] = None
         self.server_info: dict = {}
+        self.pictures: dict = {"people": {}, "servers": {}}
         self.skipped_profiles = 0
         self.incomplete_servers: list = []
         self.refused_at = float("-inf")
@@ -274,6 +276,7 @@ class MyClient(discord.Client):
     ) -> None:
         resolved_output_path = normalize_output_path(output_path)
         os.makedirs(resolved_output_path, exist_ok=True)
+        write_pictures(resolved_output_path, self.pictures)
         with open(os.path.join(resolved_output_path, SERVER_INFO), "w") as f:
             json.dump(server_info, f, indent=4)
         with open(os.path.join(resolved_output_path, "friends.json"), "w") as f:
@@ -420,6 +423,12 @@ class MyClient(discord.Client):
         failed = []
         pace = self.pace
 
+        def picture(kind, name, key, asset):
+            # Discord sends these with the members and profiles, so this asks for nothing more.
+            found = code(key, asset)
+            if found:
+                self.pictures[kind][name] = found
+
         def add(server_name, member_name):
             seen = seen_members[member_name]
             server_info[server_name][member_name] = {
@@ -433,6 +442,9 @@ class MyClient(discord.Client):
             profile, retry = await self.read_profile(server, member, member_name, report)
             # Remember only profiles that loaded, so a failed one is retried elsewhere.
             if profile is not None:
+                picture("people", member_name, member.id, member.avatar)
+                for f in profile.mutual_friends or []:
+                    picture("people", f"{f.name}#{f.discriminator}", f.id, f.avatar)
                 seen_members[member_name] = {
                     "is_friend": member.id in friend_ids,
                     "mutual_friends": [f"{f.name}#{f.discriminator}" for f in profile.mutual_friends or []],
@@ -453,6 +465,8 @@ class MyClient(discord.Client):
             else f"{user_server.name} ({user_server.id})"
             for user_server in user_servers
         }
+        for user_server in user_servers:
+            picture("servers", labels[user_server.id], user_server.id, user_server.icon)
         total_servers = (
             sum(
                 1

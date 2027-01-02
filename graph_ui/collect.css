@@ -15,27 +15,27 @@ dialog:has(.collect) {
   gap: 16px;
   margin: 0 0 22px;
   padding: 12px 0;
-  border-block: 1px solid var(--border);
+  border-block: 1px solid var(--line);
 }
 .collect > ol button {
   color: var(--sub);
-  font-weight: 540;
+  font-weight: 500;
   font-size: 13px;
   gap: 6px;
   padding: 4px 10px 4px 4px;
   margin: -4px;
-  border-radius: 20px;
+  border-radius: 6px;
 }
 .collect > ol button:enabled:hover {
-  background: var(--hover);
-  color: var(--violet);
+  background: var(--raise);
+  color: var(--strong);
 }
 .collect > ol button:disabled {
   opacity: 0.65;
 }
 .collect > ol span {
   border-radius: 50%;
-  background: var(--soft);
+  background: var(--raise);
   justify-content: center;
   width: 23px;
   height: 23px;
@@ -43,11 +43,11 @@ dialog:has(.collect) {
 .collect > ol button[aria-current],
 .collect h3 svg,
 .collection-progress > svg {
-  color: var(--violet);
+  color: var(--strong);
 }
 .collect > ol button[aria-current] span {
-  color: white;
-  background: #704add;
+  color: var(--on-strong);
+  background: var(--strong);
 }
 .collect form,
 .collect label,
@@ -73,16 +73,34 @@ dialog:has(.collect) {
 }
 .collect .collect-note {
   padding: 12px;
-  background: var(--soft);
-  border-radius: 9px;
+  background: var(--raise);
+  border-radius: 8px;
 }
 .collect-actions {
+  align-items: flex-start;
   margin-top: 18px;
   justify-content: space-between;
 }
-/* Pull the button left so its label lines up with the field and its hover fill has room. */
-.collect form > .text {
-  margin: 8px 0 0 -8px;
+/* The other way in is plain text under the main button. */
+.collect-next {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+}
+/* Keeps the button level with the right edge when the text is wider. */
+.collect-next .primary {
+  width: 100%;
+}
+.collect-next .text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--sub);
+}
+.collect-next .text:hover {
+  background: none;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .scan-options {
   display: grid;
@@ -100,7 +118,7 @@ dialog:has(.collect) {
   height: 17px;
   margin: 0;
   flex: none;
-  accent-color: var(--violet);
+  accent-color: var(--strong);
 }
 .guilds {
   margin-top: 8px;
@@ -111,19 +129,19 @@ dialog:has(.collect) {
   gap: 12px;
   margin: 0;
   padding: 8px;
-  border-radius: 10px;
+  border-radius: 6px;
   overflow-wrap: anywhere;
   cursor: pointer;
 }
 .guilds label:hover {
-  background: var(--soft);
+  background: var(--raise);
 }
 .collect .guilds input {
   margin: 0;
   width: 17px;
   height: 17px;
   flex: none;
-  accent-color: var(--violet);
+  accent-color: var(--strong);
 }
 .guilds small {
   margin-top: 0;
@@ -157,16 +175,16 @@ dialog:has(.collect) {
   margin: 0;
 }
 .collect details b {
-  font-weight: 620;
+  font-weight: 600;
 }
 .collect details a {
-  color: var(--violet);
+  color: var(--strong);
 }
 .collect details img {
   display: block;
   width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 .collection-progress {
   text-align: center;
@@ -191,7 +209,7 @@ dialog:has(.collect) {
 .collection-progress strong {
   display: block;
   margin-top: 12px;
-  font-weight: 620;
+  font-weight: 600;
 }
 .collection-progress strong + p {
   margin-top: 4px;
@@ -199,21 +217,7 @@ dialog:has(.collect) {
 }
 .collection-progress progress {
   width: 85%;
-  accent-color: var(--violet);
-}
-.lists.roster {
-  grid-template-columns: 1fr;
-}
-@media (min-width: 801px) and (max-width: 980px) {
-  .report-header {
-    gap: 8px;
-  }
-  .report-header select {
-    width: 160px;
-  }
-  .member-search input {
-    width: 140px;
-  }
+  accent-color: var(--strong);
 }
 @media (max-height: 730px) {
   .dialog-body:has(.collect) {
@@ -239,4 +243,7 @@ dialog:has(.collect) {
   .collection-progress > svg {
     animation: none;
   }
+}
+.collect .heading small {
+  margin: 0;
 }

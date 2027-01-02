@@ -3,9 +3,11 @@ import json
 import logging
 import time
 from concurrent.futures import CancelledError
+from contextlib import contextmanager
 from threading import Event, Lock, Thread
 
-from account_collection import ChromeMissing, TokenNeeded, account_servers, saved_token, scan_account
+from account_collection import (ChromeMissing, TokenNeeded, TokenRefused, account_servers, saved_token,
+                                scan_account)
 
 
 class Collection:
@@ -17,7 +19,8 @@ class Collection:
         self._thread = None
         self._status = {"state": "idle"}
         self._changed = 0.0
-        # Kept here between connecting and scanning, so it never returns to the web page.
+        # Remembered until the app quits, so scanning again needs no new sign-in. It stays here:
+        # it is never saved, and never returns to the web page.
         self._account_token = None
 
     def connect_account(self, token, sign_in, download=False):
@@ -33,21 +36,58 @@ class Collection:
                     lambda key: account_servers(key, check_cancel), check_cancel, bool(download))
             else:
                 key, servers = token, account_servers(token, check_cancel)
-            check_cancel()
-            self._account_token = key
+            with self._lock:  # Forgetting the account also stops this, so it can't come back.
+                check_cancel()
+                self._account_token = key
             return dict(state="ready", servers=servers)
 
         return self._begin(work)
 
-    def scan_account(self, options, folder):
+    def signed_in(self):
+        return self._account_token is not None
+
+    def reconnect_account(self):
+        """List the servers again with the remembered sign-in."""
+        token = self._remembered()
+
+        def work(progress, check_cancel):
+            with self._refusal_forgets(token):
+                return dict(state="ready", servers=account_servers(token, check_cancel))
+
+        return self._begin(work)
+
+    def forget_account(self):
+        self.cancel(self._job)
+        with self._lock:
+            self._account_token = None
+
+    def _remembered(self):
         token = self._account_token
         if not token:
             raise ValueError("Connect your account first.")
+        return token
+
+    @contextmanager
+    def _refusal_forgets(self, token):
+        """Forget a sign-in that Discord no longer accepts. Other problems, like being offline, keep it."""
+        try:
+            yield
+        except TokenRefused as exc:
+            with self._lock:
+                if self._account_token == token:
+                    self._account_token = None
+            raise TokenRefused("Discord ended your session. Check your email and Discord for a security "
+                               "notice, then sign in again.") from exc
+
+    def scan_account(self, options, folder):
+        token = self._remembered()
 
         def work(progress, check_cancel):
-            info, message, clean = scan_account(token, options, folder, progress, check_cancel)
-            self._account_token = None
-            return dict(state="complete", body=self._body(info), message=message, clean=clean)
+            with self._refusal_forgets(token):
+                info, pictures, message, clean = scan_account(token, options, folder, progress,
+                                                              check_cancel)
+            return dict(state="complete", body=self._body(info), pictures=pictures, message=message,
+                        clean=clean)
 
         return self._begin(work)
 

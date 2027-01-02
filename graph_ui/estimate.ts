@@ -36,7 +36,10 @@ export function approximate(members: number) {
 export const people = (members: number) =>
   approximate(members) + (members === 1 ? " member" : " members");
 
-/** The most a scan could read, and how long that takes. Servers of unknown size aren't counted. */
+/**
+ * How many members a scan should read, and about how long that takes. It can take longer if
+ * Discord slows it down, or less if servers share members. Unknown sizes aren't counted.
+ */
 export function estimate(servers: Server[], sleep: number, limit?: number) {
   let members = 0,
     unknown = 0;
@@ -51,7 +54,7 @@ export function estimate(servers: Server[], sleep: number, limit?: number) {
 }
 
 /** A profile request takes about this long on top of the delay, until the scan has measured it. */
-const REQUEST = 0.2;
+export const REQUEST = 0.2;
 /** Getting a member list usually takes a few seconds. */
 const LISTING = 10;
 /** Discord has gone quiet if nobody new arrived in the list for this long. */
