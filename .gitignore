@@ -1,62 +1,22 @@
-# Byte-compiled / optimized / DLL files
-__pycache__/
-*.py[cod]
-*$py.class
-
-# Distribution / packaging
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
-share/python-wheels/
-*.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
-
-# Installer logs
-pip-log.txt
-pip-delete-this-directory.txt
-
-# JSON
+# Results and sign-ins. These name other people, so never commit them.
+output/
 *.json
 !package.json
 !package-lock.json
 !tsconfig.json
 !examples/*.json
-node_modules/
-test-results/
-playwright-report/
-.venv-*/
 *.sqlite3
-
-# pyenv
-.python-version
-
-
-# Environments
 .env
-.venv
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
 
-# OS generated files
+# Builds, packages and tests
+build/
+dist/
+node_modules/
+env/
+.venv*/
+__pycache__/
+.pytest_cache/
+test-results/
+
 .DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
 Thumbs.db

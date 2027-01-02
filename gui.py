@@ -44,13 +44,12 @@ class Desktop:
     """The bridge accepts snapshot IDs, never arbitrary filesystem paths."""
 
     def __init__(self, directory: Path, initial: Path | None = None,
-                 output: Path | None = None, graph: bool = False, demo: bool = False):
+                 output: Path | None = None, demo: bool = False):
         self._directory = directory
         self._initial = initial
         # Scans always save here, whichever folder is opened or exported to later.
         self._results = output
         self._output = output
-        self._graph = graph
         self._demo = demo
         self._collection = Collection(MAX_BYTES)
 
@@ -118,9 +117,6 @@ class Desktop:
         (folder / SERVER_INFO).write_text(body, encoding="utf-8")
         self._output = folder
         return folder.name
-
-    def start_in_graph(self):
-        return self._graph
 
     @contextmanager
     def _database(self):
@@ -241,7 +237,6 @@ def main(argv=None):
     source.add_argument("file", nargs="?", type=Path, help="JSON network file")
     source.add_argument("-o", "--output_path", help="Folder containing server_info.json")
     source.add_argument("--demo", action="store_true", help="Start with the fictional network")
-    parser.add_argument("--graph", action="store_true", help="Start with the connections graph")
     parser.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--verify-ui", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
@@ -255,7 +250,7 @@ def main(argv=None):
             raise RuntimeError("Missing UI bundle")
         return
     initial, output = startup_files(args)
-    api = Desktop(app_directory(), initial, output, args.graph, args.demo)
+    api = Desktop(app_directory(), initial, output, args.demo)
     window = webview.create_window(
         "Mutuals", str(page), js_api=api,
         width=1340, height=855, min_size=(860, 600), background_color="#1C1C1B",

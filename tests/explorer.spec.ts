@@ -30,7 +30,6 @@ test("select, compare, follow a path and go back", async ({ page }) => {
   await find(page, "Maya");
   await expect(panel.locator("h1")).toHaveText("Maya");
   await expect(panel).toContainText("Your friend");
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/focus.png" });
 
   await panel.getByRole("button", { name: "Compare" }).click();
   await expect(panel).toContainText("to compare with Maya");
@@ -85,7 +84,6 @@ test("browse the list of people and the servers they share", async ({
   await tab(page, "List");
   const row = (name: string | RegExp) => page.getByRole("row", { name });
   await expect(row(/Maya/).first()).toBeVisible();
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/list.png" });
   await page.getByRole("button", { name: /^Friends \d/ }).click();
   await expect(row(/^Noor Friend/)).toBeVisible();
   await expect(row(/^Jules/)).toHaveCount(0);
@@ -156,7 +154,6 @@ test("zoom, save a picture and keep the chosen theme", async ({ page }) => {
   expect(await fits(page)).toBe(true);
   await page.getByLabel("Light theme").click();
   await expect(page.locator(".app")).toHaveClass(/light/);
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/small.png" });
   await page.reload();
   await expect(page.getByLabel("Dark theme")).toBeVisible();
 });
@@ -194,12 +191,7 @@ test("search a large network while it is laid out", async ({ page }) => {
   await expect(page.locator(".stage-foot")).toContainText("10,000 people");
   await find(page, "Person 9999");
   await expect(page.locator("aside h1")).toHaveText("Person 9999");
-  const started = Date.now();
   await drawn(page);
-  if (process.env.PREVIEW) {
-    console.log("10,000 people ready after", Date.now() - started, "ms");
-    await page.screenshot({ path: "build/large.png" });
-  }
 });
 
 test("desktop opens Discord results, and reloads the selected folder", async ({

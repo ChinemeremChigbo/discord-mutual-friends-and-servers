@@ -58,8 +58,6 @@ The demo's people are made up. Their pictures are cropped from public domain wor
 | p49.webp | [Japanese Iris (Large Blue Iris)](https://clevelandart.org/art/1939.281)                                                                                                | 1801                      |
 | p50.webp | [Insect on Viburnum](https://clevelandart.org/art/2025.120)                                                                                                             | 1700–1750                 |
 | p51.webp | [Teapot with Chrysanthemum Motifs](https://clevelandart.org/art/2022.167)                                                                                               | 1912–14                   |
-| p52.webp | [Monkey-Shaped Aryballos (Oil Vessel)](https://clevelandart.org/art/1991.50)                                                                                            | c. 580 BCE                |
-| p53.webp | [Teapot with Begonias](https://clevelandart.org/art/2022.168)                                                                                                           | 1897–1914                 |
 | s0.webp  | [Red-Figure Fish Plate: Octopi, Mullet, Bream, Shellfish](https://clevelandart.org/art/1985.50)                                                                         | c. 340–330 BCE            |
 | s1.webp  | [Full Moon on Kanazawa, Musashi](https://clevelandart.org/art/1924.967.c)                                                                                               | 1857                      |
 | s2.webp  | [View of Schroon Mountain, Essex County, New York, After a Storm](https://clevelandart.org/art/1917.1335)                                                               | 1838                      |

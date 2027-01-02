@@ -87,7 +87,7 @@ Run `python main.py --help` to see every option.
 
 ## Open saved results
 
-Run `python gui.py` for the member lists or `python graph_view.py` for the graph. Both read `output/server_info.json` beside the project files. If the file is absent, both open setup.
+Run `python gui.py`. It reads `output/server_info.json` beside the project files. If the file is absent, it opens setup.
 
 | To open | Command |
 | --- | --- |

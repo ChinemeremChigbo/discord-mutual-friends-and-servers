@@ -185,7 +185,6 @@ test("setup stays open until there are results to show", async ({ page }) => {
   await dialog.getByText("Open saved results").click();
   await expect(dialog).toHaveAccessibleName("Open saved results");
   await expect(dialog).not.toContainText("Save this network");
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/saved.png" });
   await page.evaluate(() => {
     (window as any).missing = true;
   });
@@ -220,8 +219,6 @@ test("connect, choose servers and options, recover, scan and save", async ({
   await dialog.getByRole("button", { name: "Use a token instead" }).click();
   await expect(dialog.getByLabel("Discord token")).toBeFocused();
   const signIn = dialog.getByRole("button", { name: "Sign in with Chrome" });
-  await signIn.hover();
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/token.png" });
   // The other way in is plain text, centred under the main button.
   const middle = (box: { x: number; width: number } | null) =>
     box!.x + box!.width / 2;
@@ -253,7 +250,6 @@ test("connect, choose servers and options, recover, scan and save", async ({
   );
   await expect(dialog).toContainText("longer if Discord slows the scan");
   await dialog.getByLabel("Channels (optional)").fill("#general, help");
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/options.png" });
 
   const start = dialog.getByText("Start scan");
   await page.evaluate(() => {
@@ -274,8 +270,6 @@ test("connect, choose servers and options, recover, scan and save", async ({
   await expect(dialog.getByRole("status")).toContainText(
     /About \d+ minutes left/,
   );
-  if (process.env.PREVIEW)
-    await page.screenshot({ path: "build/collecting.png" });
   await page.evaluate(() => {
     (window as any).details = { of: 250, pause: 300, age: 100 };
   });
@@ -286,7 +280,6 @@ test("connect, choose servers and options, recover, scan and save", async ({
   await expect(dialog.getByRole("status")).toContainText(
     "Discord asked us to slow down. Resuming in 2:10",
   );
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/wait.png" });
   // A stray Escape asks first, because a scan can take hours.
   await page.keyboard.press("Escape");
   await expect(dialog).toContainText("Stop this scan?");
@@ -349,7 +342,6 @@ test("scan again without signing in again", async ({ page }) => {
   await expect(dialog).toContainText("Choose servers");
   await expect(dialog.getByLabel(/Games/)).toBeChecked();
   expect(await page.evaluate(() => (window as any).reconnects)).toBe(2);
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/again.png" });
   await dialog.getByRole("button", { name: "Close" }).click();
 
   // Being offline keeps the sign-in, ready for another try.
@@ -357,7 +349,6 @@ test("scan again without signing in again", async ({ page }) => {
   await again.click();
   await expect(dialog.getByRole("alert")).toContainText("Could not reach");
   await expect(dialog).toContainText("You’re signed in to Discord");
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/offline.png" });
   await answer();
   await dialog.getByRole("button", { name: "Try again" }).click();
   await expect(dialog).toContainText("Choose servers");
@@ -398,11 +389,6 @@ test("explain how to find a token", async ({ page }) => {
   await expect(
     dialog.getByRole("link", { name: "discord.com/app" }),
   ).toHaveAttribute("target", "_blank");
-  if (process.env.PREVIEW) {
-    await page.screenshot({ path: "build/guide-picture.png" });
-    await dialog.getByLabel("Discord token").scrollIntoViewIfNeeded();
-    await page.screenshot({ path: "build/guide.png" });
-  }
   await dialog.getByRole("button", { name: "Sign in with Chrome" }).click();
   await expect(dialog.getByLabel("Discord token")).toHaveCount(0);
   await expect(dialog.getByText("How do I find my token?")).toHaveCount(0);
@@ -435,7 +421,6 @@ test("show server sizes and offer a limit before a long scan", async ({
   await expect(dialog).not.toContainText("takes about");
   await row("20").getByRole("checkbox").check();
   await expect(dialog).toContainText("This takes about 21 hours.");
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/servers.png" });
   // The buttons stay on screen in the smallest window.
   await expect(dialog.getByText("Continue")).toBeInViewport({ ratio: 1 });
   await row("30").getByRole("checkbox").check();
@@ -446,7 +431,6 @@ test("show server sizes and offer a limit before a long scan", async ({
   await expect(dialog).toContainText(
     "Limited to 100 members per server. Takes about 15 minutes.",
   );
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/limited.png" });
   await dialog.getByRole("button", { name: "Remove limit" }).click();
   await expect(dialog).toContainText("about 21 hours");
   await row("20").getByRole("checkbox").uncheck();
@@ -496,7 +480,6 @@ test("show progress while scanning a single server", async ({ page }) => {
   await show({ found: 40, quiet: 30 });
   await expect(status).toContainText("Waiting for Discord to send");
   await expect(status).toContainText("Estimating time left…");
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/waiting.png" });
   const stopped = await value();
   await page.waitForTimeout(700);
   expect(await value()).toBe(stopped);
@@ -529,8 +512,6 @@ test("move between setup steps with their numbers", async ({ page }) => {
 
   await step("Options").click();
   await dialog.getByLabel("Members per server").fill("50");
-  await step("Connect").hover();
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/steps.png" });
   await step("Connect").click();
   await expect(dialog).toContainText("Connect your account");
   // Going back keeps the connection, the selection and the options.
@@ -552,7 +533,6 @@ test("sign in to Discord and keep warnings on screen", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   const signIn = dialog.getByRole("button", { name: "Sign in with Chrome" });
   await expect(signIn).toBeFocused();
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/connect.png" });
   await signIn.click();
   await dialog.getByLabel(/Games/).check();
   expect(await page.evaluate(() => (window as any).signIn)).toBe(true);
@@ -577,12 +557,10 @@ test("offer a temporary Chrome when none opens", async ({ page }) => {
   await dialog.getByRole("button", { name: "Sign in with Chrome" }).click();
   await expect(dialog.getByRole("status")).toContainText("Chrome opens in a");
   expect(await page.evaluate(() => (window as any).download)).toBe(false);
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/chrome.png" });
 
   // Nothing downloads until the user agrees.
   await answer({ state: "error", message: "No Chrome", download: true });
   await expect(dialog.getByRole("alert")).toContainText("about 220 MB");
-  if (process.env.PREVIEW) await page.screenshot({ path: "build/offer.png" });
   await answer({ state: "running" });
   await dialog.getByRole("button", { name: "Download Chrome" }).click();
   await expect(dialog.getByRole("status")).toContainText("Downloading Chrome");

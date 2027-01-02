@@ -29,7 +29,6 @@ select {
   display: flex;
   flex-direction: column;
   height: 100vh;
-  height: 100dvh;
   color: var(--ink);
   background: var(--bg);
   overflow: hidden;
@@ -46,9 +45,6 @@ select {
   --strong: #171716;
   --on-strong: #ffffff;
   --danger: #b3261e;
-}
-[hidden] {
-  display: none !important;
 }
 h1,
 h2,
@@ -80,9 +76,6 @@ em {
 small,
 .muted {
   font-size: 13px;
-  color: var(--sub);
-}
-.faint {
   color: var(--sub);
 }
 
@@ -301,8 +294,6 @@ kbd {
   inset: 0;
 }
 .graph canvas {
-  display: block;
-  touch-action: none;
   cursor: grab;
 }
 .graph canvas:active {
@@ -718,52 +709,6 @@ form,
 @media (max-width: 1000px) {
   .search kbd,
   .search span {
-    display: none;
-  }
-}
-@media (max-width: 800px) {
-  header {
-    gap: 8px;
-    padding: 0 10px;
-  }
-  .brand {
-    font-size: 0;
-    gap: 0;
-  }
-  .source {
-    max-width: 120px;
-  }
-  nav {
-    gap: 14px;
-  }
-  .stage-foot > span {
-    display: none;
-  }
-  aside {
-    inset: auto 8px 8px;
-    width: auto;
-    height: 46%;
-  }
-  .tools.beside {
-    right: 16px;
-    bottom: calc(46% + 20px);
-  }
-  .names {
-    display: none;
-  }
-}
-@media (max-width: 530px) {
-  .right button.icon {
-    width: 28px;
-  }
-  .right .primary {
-    margin-left: 0;
-    padding: 0 9px;
-  }
-  .list-tools input {
-    width: 100%;
-  }
-  .list .stack .avatar:nth-child(n + 3) {
     display: none;
   }
 }

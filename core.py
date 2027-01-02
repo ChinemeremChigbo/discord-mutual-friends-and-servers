@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 import os
-import sys
 import time
 from collections import Counter
 from typing import Callable, Iterable, Optional
@@ -12,19 +11,9 @@ from typing import Callable, Iterable, Optional
 import aiohttp
 import discord
 
-from output_paths import DEFAULT_OUTPUT_DIR, SERVER_INFO, default_output_path, normalize_output_path
+from output_paths import SERVER_INFO, normalize_output_path
 from pace import LimitListener, Pace
 from pictures import code, write_pictures
-
-
-def resource_path(relative_path: str) -> str:
-    """Get absolute path to resource, works for dev and for PyInstaller."""
-    try:
-        # PyInstaller creates a temp folder and stores path in _MEIPASS
-        base_path = sys._MEIPASS
-    except Exception:
-        base_path = os.path.abspath(".")
-    return os.path.join(base_path, relative_path)
 
 
 class MembersStalled(Exception):

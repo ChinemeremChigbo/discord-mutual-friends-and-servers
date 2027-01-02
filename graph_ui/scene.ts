@@ -132,7 +132,6 @@ type Node = {
   item: Entity;
   size: number;
   friend: boolean;
-  links: number;
 };
 
 function instanced(
@@ -207,7 +206,6 @@ export class Scene implements GraphControl {
   private turning = true;
   private paused = false;
   private frame = 0;
-  private stale = true;
   private alive = true;
   private timer = 0;
   private press?: { x: number; y: number };
@@ -232,7 +230,6 @@ export class Scene implements GraphControl {
       this.index.set(item.id, this.nodes.length);
       this.nodes.push({
         item,
-        links,
         friend: !!viewer?.people.has(item.id),
         size:
           item.kind === "server"
@@ -829,7 +826,6 @@ export class Scene implements GraphControl {
   // Drawing
 
   private refresh = () => {
-    this.stale = true;
     if (!this.frame && this.alive)
       this.frame = requestAnimationFrame(this.step);
   };
@@ -861,7 +857,6 @@ export class Scene implements GraphControl {
   private step = (time: number) => {
     this.frame = 0;
     if (!this.alive || this.paused || document.hidden) return;
-    this.stale = false;
     let moving = this.orbit.update();
     if (this.fly) {
       const t = Math.min(1, (time - this.fly.start) / this.fly.time),
@@ -884,8 +879,7 @@ export class Scene implements GraphControl {
       moving = true;
     }
     this.draw(time);
-    if (moving || this.orbit.autoRotate || this.stale || this.settling)
-      this.refresh();
+    if (moving || this.orbit.autoRotate || this.settling) this.refresh();
   };
   private settling = false;
 

@@ -353,7 +353,7 @@ export default function App() {
             dark={dark}
             lit={lit}
             within={within}
-            inset={details && window.innerWidth > 800 ? 372 : 0}
+            inset={details ? 372 : 0}
             paused={v.tab !== "Graph"}
             select={(id) => (id ? open(id) : unselect())}
             control={graph}
@@ -492,7 +492,6 @@ export default function App() {
       {modal === "search" && (
         <Dialog title={v.comparing ? "Compare with" : "Search"} close={close}>
           <input
-            className="query"
             autoFocus
             placeholder="Find a person or server…"
             value={query}

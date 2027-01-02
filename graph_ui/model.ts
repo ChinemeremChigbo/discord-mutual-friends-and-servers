@@ -34,7 +34,6 @@ export interface Dataset {
 }
 export type Entity = Entry & {
   kind: "person" | "server";
-  index: number;
   people: Set<string>;
   servers: Set<string>;
 };
@@ -202,13 +201,12 @@ export function network(data: Dataset) {
   const graph = new UndirectedGraph({ allowSelfLoops: false });
   const nodes = new Map<string, Entity>();
   function group(values: Entry[], kind: Entity["kind"]) {
-    return values.map(({ id, name, picture }, index) => {
+    return values.map(({ id, name, picture }) => {
       const node: Entity = {
         id: (kind === "person" ? "p:" : "s:") + id,
         kind,
         name,
         picture,
-        index,
         people: new Set(),
         servers: new Set(),
       };
@@ -301,12 +299,8 @@ export function network(data: Dataset) {
     const shared = common(a.people, b.people).filter((id) => id !== viewer);
     const bothServers = a.kind === "server" && b.kind === "server";
     return {
-      a,
-      b,
       shared,
       servers: common(a.servers, b.servers),
-      similarity:
-        shared.length / Math.max(1, size(a) + size(b) - shared.length),
       path: path(a, b, friendsOnly),
       bothServers,
     };

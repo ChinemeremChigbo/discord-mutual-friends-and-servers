@@ -254,7 +254,7 @@ export default function Collect({
         </ol>
         {loading ? (
           <div className="collection-progress" role="status">
-            <LoaderCircle className="spin" size={32} />
+            <LoaderCircle size={32} />
             <h3>
               {step === 0
                 ? signingIn

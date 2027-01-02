@@ -26,11 +26,6 @@ self.onmessage = ({ data }: { data: LayoutRequest }) => {
       z: radius * ring * Math.sin(turn),
     };
   });
-  const degree = new Uint32Array(count);
-  for (const [a, b] of data.links) {
-    degree[a]++;
-    degree[b]++;
-  }
   const links = data.links.map(([source, target]) => ({ source, target }));
   const pull = count > 2000 ? 0.06 : 0.045;
   const ticks = count > 2000 ? 90 : 320;

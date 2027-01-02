@@ -61,7 +61,6 @@ Run these from the project root after setup. Only connecting and scanning requir
 | --- | --- |
 | Open the desktop app | `python gui.py` |
 | Open a folder containing `server_info.json` | `python gui.py -o "/path/to/results"` |
-| Start in the graph | `python gui.py --graph` |
 | Print detailed lists from `output/server_info.json` | `python main.py --report -v 3` |
 
 Running `python main.py` alone scans with your account from the command line, using `TOKEN` in `.env`. To create that file, copy `.env.sample` to `.env` and paste [your token](#find-your-token) between the quotes. See [the guide](docs/usage.md#scan-from-the-command-line) for its options.

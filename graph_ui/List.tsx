@@ -24,7 +24,7 @@ const shows: [string, (row: Member) => boolean][] = [
 ];
 
 function Shared({ items }: { items: Entity[] }) {
-  if (!items.length) return <span className="faint">–</span>;
+  if (!items.length) return <em>–</em>;
   const names = items.map((item) => item.name).join(", ");
   return (
     <span className="shared" title={names}>

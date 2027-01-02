@@ -41,7 +41,6 @@ dialog:has(.collect) {
   height: 23px;
 }
 .collect > ol button[aria-current],
-.collect h3 svg,
 .collection-progress > svg {
   color: var(--strong);
 }
@@ -199,7 +198,6 @@ dialog:has(.collect) {
   }
 }
 .collection-progress h3 {
-  display: block;
   overflow-wrap: anywhere;
   margin: 16px 0;
 }

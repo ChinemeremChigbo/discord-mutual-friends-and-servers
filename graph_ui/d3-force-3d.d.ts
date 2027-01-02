@@ -10,7 +10,7 @@ declare module "d3-force-3d" {
   type Simulation = {
     alphaDecay(value: number): Simulation;
     velocityDecay(value: number): Simulation;
-    force(name: string, force: Force | null): Simulation;
+    force(name: string, force: Force): Simulation;
     stop(): Simulation;
     tick(count?: number): Simulation;
   };
