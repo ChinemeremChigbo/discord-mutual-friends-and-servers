@@ -38,7 +38,7 @@ Open **Mutuals** or [run it from source](../README.md#run-from-source). Without 
 
    Keep the app open until the scan finishes. **Cancel** discards the run. The finished scan reports any profiles or servers it couldn’t read.
 
-Without kick, ban or role permissions in a server, Discord may leave offline members out of the list. The token stays in memory until the scan finishes and is sent only to Discord. It is never saved in reports or snapshots.
+Without kick, ban or role permissions in a server, Discord may leave offline members out of the list. The app remembers your sign-in until you quit, so **Scan again** goes straight to choosing servers. The token stays in memory, is sent only to Discord and is never saved in reports or snapshots. **Use another account** on the server step makes the app forget it sooner, without signing you out of Discord.
 
 `pictures.json` holds the Discord IDs and picture codes of people and servers that have a picture, not the pictures themselves. The app loads those from Discord’s image server when it shows them, so Discord can see your internet address then, as it does when you use Discord. Without a connection you see initials instead.
 

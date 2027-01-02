@@ -193,8 +193,62 @@ class AccountTests(AccountCase):
         self.assertEqual(json.loads((self.folder / "mutual_friends.json").read_text())["Games"],
                          [["alex#0", 1]])
         self.assertEqual(json.loads(self.api.discord_output()), info)
+
+    def test_sign_in_is_remembered_until_the_app_quits(self):
+        self.assertIs(self.api.collection_options()["signedIn"], False)
+        for ask in (self.api.reconnect_account, lambda: self.api.scan_account(self.options())):
+            with self.assertRaisesRegex(ValueError, "Connect"):
+                ask()
+        servers = self.connect()["servers"]
+        self.assertEqual(self.wait(self.api.scan_account(self.options()))["state"], "complete")
+
+        options = self.api.collection_options()
+        self.assertIs(options["signedIn"], True)
+        again = self.wait(self.api.reconnect_account())
+        self.assertEqual(again, {"state": "ready", "servers": servers})
+        self.assertNotIn("fake-account", str((options, again)))
+        self.assertEqual(self.wait(self.api.scan_account(self.options()))["state"], "complete")
+        for file in self.folder.parent.rglob("*"):
+            if file.is_file():
+                self.assertNotIn(b"fake-account", file.read_bytes())
+        # Opening the app again starts without it.
+        self.assertIs(Desktop(self.folder, output=self.folder).collection_options()["signedIn"], False)
+
+        self.api.forget_account()
+        self.assertIs(self.api.collection_options()["signedIn"], False)
         with self.assertRaisesRegex(ValueError, "Connect"):
-            self.api.scan_account(self.options())
+            self.api.reconnect_account()
+
+    def test_only_a_refusal_forgets_the_sign_in(self):
+        refused = discord.LoginFailure("Improper token has been passed.")
+        for name, ask in (("login", self.api.reconnect_account),
+                          ("start", lambda: self.api.scan_account(self.options()))):
+            with self.subTest(name):
+                self.connect()
+                with patch.object(discord.Client, name, side_effect=TimeoutError()):
+                    self.assertIn("Could not reach", self.wait(ask())["message"])
+                self.assertIs(self.api.collection_options()["signedIn"], True)
+                with patch.object(discord.Client, name, side_effect=refused):
+                    state = self.wait(ask())
+                self.assertIs(state["token"], True)
+                self.assertIn("ended your session", state["message"])
+                self.assertIs(self.api.collection_options()["signedIn"], False)
+
+    def test_forgetting_while_connecting_stays_forgotten(self):
+        started, release = Event(), Event()
+
+        def slow(token, check_cancel):
+            started.set()
+            release.wait(5)
+            return []
+
+        with patch("desktop_collection.account_servers", side_effect=slow):
+            self.api.connect_account("fake-account")
+            started.wait(5)
+            self.api.forget_account()
+            release.set()
+            self.api._collection._thread.join(5)
+        self.assertIs(self.api.collection_options()["signedIn"], False)
 
     def list_games(self, *answers):
         """Scan Games while its list requests behave as given, and return (result, requests, statuses)."""

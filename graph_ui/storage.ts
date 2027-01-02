@@ -11,6 +11,8 @@ export type Saved = { id: number; name: string; created: number };
 export type Server = Entry & { members: number | null };
 export type CollectionOptions = {
   savedToken: boolean;
+  /** The app still remembers a sign-in from since it was opened. */
+  signedIn: boolean;
   output: string | null;
   demo: boolean;
 };
@@ -57,7 +59,7 @@ export type CollectionStatus =
       clean: boolean;
     }
   | { state: "cancelled" | "idle" }
-  /** `token`: only pasting a token can help. `download`: Chrome is missing, so offer a copy. */
+  /** `token`: signing in, or that sign-in, didn't work. `download`: Chrome is missing, so offer a copy. */
   | { state: "error"; message: string; token?: boolean; download?: boolean };
 export interface Desktop {
   collection_options(): Promise<CollectionOptions>;
@@ -66,6 +68,8 @@ export interface Desktop {
     signIn: boolean,
     download: boolean,
   ): Promise<number>;
+  reconnect_account(): Promise<number>;
+  forget_account(): Promise<void>;
   scan_account(options: ScanOptions): Promise<number>;
   collection_status(job: number): Promise<CollectionStatus>;
   cancel_collection(job: number): Promise<void>;

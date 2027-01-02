@@ -47,6 +47,14 @@ test.beforeEach(async ({ page }) => {
             (window as any).signIn = signIn;
             return ++job;
           },
+          reconnect_account: async () => {
+            (window as any).selection = undefined;
+            (window as any).reconnects = ((window as any).reconnects ?? 0) + 1;
+            return ++job;
+          },
+          forget_account: async () => {
+            (window as any).forgotten = true;
+          },
           scan_account: async (options: unknown) => {
             (window as any).selection = options;
             polls = 0;
@@ -306,8 +314,69 @@ test("connect, choose servers and options, recover, scan and save", async ({
   await page.getByRole("button", { name: "Export reports" }).click();
   await expect(page.getByRole("status")).toContainText("Saved-folder");
   await page.getByRole("button", { name: "Scan again" }).click();
+  await dialog.getByRole("button", { name: "Use another account" }).click();
   await dialog.getByRole("button", { name: "Use a token instead" }).click();
   await expect(dialog.getByLabel("Discord token")).toHaveValue("");
+});
+
+test("scan again without signing in again", async ({ page }) => {
+  const dialog = page.getByRole("dialog");
+  const again = page.getByRole("banner").getByText("Scan again");
+  const other = dialog.getByRole("button", { name: "Use another account" });
+  const answer = (status?: object) =>
+    page.evaluate((status) => {
+      (window as any).signInStatus = status;
+    }, status);
+  await connect(page);
+  await dialog.getByLabel(/Games/).check();
+  await dialog.getByText("Continue").click();
+  await expect(other).toHaveCount(0);
+  await dialog.getByText("Start scan").click();
+  await expect(dialog).toHaveCount(0);
+
+  // Straight to the servers, without showing the sign-in step.
+  await answer({ state: "running" });
+  await again.click();
+  await expect(dialog.getByRole("status")).toContainText("Finding your");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await answer();
+  await again.click();
+  await expect(dialog).toContainText("Choose servers");
+  await expect(dialog.getByLabel(/Games/)).toBeChecked();
+  expect(await page.evaluate(() => (window as any).reconnects)).toBe(2);
+  if (process.env.PREVIEW) await page.screenshot({ path: "build/again.png" });
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  // Being offline keeps the sign-in, ready for another try.
+  await answer({ state: "error", message: "Could not reach Discord." });
+  await again.click();
+  await expect(dialog.getByRole("alert")).toContainText("Could not reach");
+  await expect(dialog).toContainText("You’re signed in to Discord");
+  if (process.env.PREVIEW) await page.screenshot({ path: "build/offline.png" });
+  await answer();
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog).toContainText("Choose servers");
+  await dialog.getByRole("button", { name: "Close" }).click();
+
+  // If Discord ended the session, it says so and asks for a new sign-in.
+  await answer({ state: "error", message: "Discord ended it.", token: true });
+  await again.click();
+  await expect(dialog.getByRole("alert")).toContainText("Discord ended it");
+  await expect(other).toHaveCount(0);
+  await expect(
+    dialog.getByRole("button", { name: "Sign in with Chrome" }),
+  ).toBeVisible();
+
+  await answer();
+  await connect(page);
+  await expect(dialog).toContainText("Choose servers");
+  await other.click();
+  await expect(dialog).toContainText("Connect your account");
+  expect(await page.evaluate(() => (window as any).forgotten)).toBe(true);
+  await expect(
+    dialog.getByRole("listitem").getByRole("button", { name: "Servers" }),
+  ).toBeDisabled();
 });
 
 test("explain how to find a token", async ({ page }) => {

@@ -57,6 +57,7 @@ class Desktop:
     def collection_options(self):
         return {
             "savedToken": bool(saved_token()),
+            "signedIn": self._collection.signed_in(),
             "output": self._results.name if self._results else None,
             "demo": self._demo,
         }
@@ -81,6 +82,12 @@ class Desktop:
 
     def connect_account(self, token, sign_in=False, download=False):
         return self._collection.connect_account(token, sign_in, download)
+
+    def reconnect_account(self):
+        return self._collection.reconnect_account()
+
+    def forget_account(self):
+        self._collection.forget_account()
 
     def scan_account(self, options):
         save = self._results is not None and options.get("save")

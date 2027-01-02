@@ -521,6 +521,8 @@ export default function App() {
         <Collect
           api={window.pywebview!.api}
           options={collection}
+          remember={(signedIn) => setCollection({ ...collection, signedIn })}
+          scanned={Object.keys(net.data.serverInfo ?? {})}
           problem={needsSetup ? notice?.message : undefined}
           openSaved={needsSetup ? () => setModal("networks") : undefined}
           close={close}
