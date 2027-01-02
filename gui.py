@@ -158,7 +158,7 @@ class Desktop:
 
 def frontend() -> Path:
     root = Path(__file__).resolve().parent
-    return root / ("ui" if getattr(sys, "frozen", False) else "build/ui") / "index.html"
+    return root / ("ui" if getattr(sys, "frozen", False) else os.environ.get("TRY_UI", "build/ui")) / "index.html"
 
 
 def dock_icon() -> str | None:
@@ -200,7 +200,7 @@ def main(argv=None):
     initial, output = startup_files(args)
     api = Desktop(app_directory(), output, initial, args.demo)
     window = webview.create_window(
-        "Mutuals", str(page), js_api=api,
+        "Mutuals", str(page) + os.environ.get("TRY_HASH", ""), js_api=api,
         width=1340, height=855, min_size=(860, 600), background_color="#1C1C1B",
         hidden=args.verify_ui,
     )
@@ -226,6 +226,7 @@ def main(argv=None):
                     f" && document.querySelector('{selector} {target}'))"
                 ):
                     verified = True
+                    print("times", window.evaluate_js("JSON.stringify([performance.now()|0, window.__t])"), flush=True)
                     print(f"The app was ready after {time.monotonic() - started:.1f} seconds", flush=True)
                     return
             state = window.evaluate_js(

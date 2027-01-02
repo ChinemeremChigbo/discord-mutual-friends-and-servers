@@ -35,7 +35,7 @@ export class Pictures {
   ) {
     const room = items.length + 1;
     this.cell =
-      ([256, 128, 64] as const).find((c) => (LARGEST / c) ** 2 >= room) ?? 64;
+      (import.meta.env.VITE_SMALL ? ([128, 64] as const) : ([256, 128, 64] as const)).find((c) => (LARGEST / c) ** 2 >= room) ?? 64;
     this.across = Math.min(
       LARGEST / this.cell,
       Math.max(2, Math.ceil(Math.sqrt(room))),

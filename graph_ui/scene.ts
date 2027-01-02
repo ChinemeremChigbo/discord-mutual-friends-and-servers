@@ -205,6 +205,7 @@ export class Scene {
     failed: () => void,
     noPictures: () => void,
   ) {
+    const T = ((window as any).__t ??= []); T.push(["scene", Math.round(performance.now())]);
     const viewer = net.viewer ? net.get(net.viewer) : undefined;
     for (const item of [...net.servers, ...net.people]) {
       if (item === viewer) continue;
@@ -239,7 +240,7 @@ export class Scene {
     this.now = new Float32Array(count * 3);
     this.glow = new Float32Array(count).fill(1);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: !import.meta.env.VITE_PLAIN });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.debug.onShaderError = failed;
     // Pictures and colours are already in screen colours.
@@ -317,6 +318,7 @@ export class Scene {
     document.addEventListener("visibilitychange", this.refresh);
     this.watcher = new ResizeObserver(this.resize);
     this.watcher.observe(holder);
+    T.push(["scene made", Math.round(performance.now())]);
     this.resize();
   }
 
@@ -337,7 +339,9 @@ export class Scene {
     this.moveTime = still() ? 0 : first ? ARRIVE : 700;
     if (first || done) this.frameAll(still() ? 0 : first ? 2100 : 900, first);
     // Draw once even in a hidden window, so the window check can rely on it.
+    (window as any).__t.push(["place", Math.round(performance.now())]);
     this.draw(this.moveStart);
+    (window as any).__t.push(["drawn", Math.round(performance.now()), devicePixelRatio]);
     this.holder.dataset.ready = String(done);
     this.refresh();
   }

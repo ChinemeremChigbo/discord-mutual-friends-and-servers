@@ -296,7 +296,7 @@ export default function App() {
         </div>
       </header>
       <div className="stage" hidden={v.tab !== "Graph"}>
-        {!flat && (
+        {!flat && (collection || !location.hash) && (
           <Graph
             net={net}
             dark={dark}
