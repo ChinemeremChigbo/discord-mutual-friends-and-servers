@@ -2,6 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
   await page.setViewportSize({ width: 860, height: 600 });
+  // Otherwise the graph behind setup turns slowly, which takes a lot of work without a graphics card.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => {
     let job = 0,
       polls = 0;
