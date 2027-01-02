@@ -251,7 +251,7 @@ def main(argv=None):
     api = Desktop(app_directory(), initial, output, args.graph, args.demo)
     window = webview.create_window(
         "Mutuals", str(page), js_api=api,
-        width=1340, height=855, min_size=(860, 600), background_color="#F7F8FC",
+        width=1340, height=855, min_size=(860, 600), background_color="#1C1C1B",
         hidden=args.verify_ui,
     )
     window.events.closed += api._collection.shutdown
@@ -260,7 +260,7 @@ def main(argv=None):
     def verify_ui():
         nonlocal verified, state
         selector = ".app:not([data-source=demo])" if initial else ".app[data-source=demo]"
-        target = "dialog .collect" if not (initial or args.demo) else ":is(.members .lists, .graph-node, .universe)"
+        target = "dialog .collect" if not (initial or args.demo) else ".graph[data-ready=true] canvas"
         try:
             for _ in range(300):
                 time.sleep(0.15)

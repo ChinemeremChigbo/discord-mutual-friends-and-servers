@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  ArrowRight,
-  Check,
-  CircleUser,
-  LoaderCircle,
-  Server as ServerIcon,
-  Settings2,
-} from "lucide-react";
+import { ArrowRight, Check, LoaderCircle } from "lucide-react";
 import { Dialog, errorMessage, quantity } from "./ui";
-import type { CollectionOptions, Desktop, Loading, Server } from "./storage";
+import type {
+  CollectionOptions,
+  CollectionStatus,
+  Desktop,
+  Loading,
+  Server,
+} from "./storage";
 import {
   BATCH,
   LONG,
@@ -24,6 +23,7 @@ import {
 import tokenPicture from "./token.png";
 import "./collect.css";
 
+type Complete = Extract<CollectionStatus, { state: "complete" }>;
 const steps = ["Connect", "Servers", "Options"];
 
 type Props = {
@@ -33,7 +33,7 @@ type Props = {
   /** Set when there are no results yet. Setup then stays open until there are. */
   openSaved?: () => void;
   close: () => void;
-  complete: (body: string, message: string, clean: boolean) => void;
+  complete: (result: Complete) => void;
 };
 
 export default function Collect({
@@ -65,8 +65,11 @@ export default function Collect({
   const [bar, setBar] = useState(0);
   const active = useRef<{ job?: number } | null>(null);
   const submit = useRef<HTMLButtonElement>(null);
-  // Enter should sign in, not press the first button in the dialog.
-  useEffect(() => submit.current?.focus(), []);
+  // Enter signs in straight away. The outline waits until someone uses the keyboard.
+  useEffect(
+    () => submit.current?.focus({ focusVisible: false } as FocusOptions),
+    [],
+  );
   useEffect(() => {
     if (problem) setError(problem);
   }, [problem]);
@@ -154,8 +157,7 @@ export default function Collect({
           setSearch("");
           go(1);
         }
-        if (status.state === "complete")
-          complete(status.body, status.message, status.clean);
+        if (status.state === "complete") complete(status);
         return;
       }
     } catch (e) {
@@ -188,7 +190,6 @@ export default function Collect({
     );
   }
 
-  const Icon = [CircleUser, ServerIcon, Settings2][step];
   return (
     <Dialog
       title={openSaved ? "Set up Mutuals" : "Scan your servers"}
@@ -274,7 +275,6 @@ export default function Collect({
             }}
           >
             <h3>
-              <Icon size={18} />
               {["Connect your account", "Choose servers", "Scan options"][step]}
             </h3>
             {step === 0 && (
@@ -351,19 +351,6 @@ export default function Collect({
                     delete it after you sign in.
                   </p>
                 )}
-                <button
-                  type="button"
-                  className="text"
-                  onClick={() => {
-                    setError("");
-                    setOffer(false);
-                    setUseToken(!useToken);
-                  }}
-                >
-                  {useToken
-                    ? "Sign in with Chrome instead"
-                    : "Use a token instead"}
-                </button>
                 <p className="collect-note">
                   Discord doesn’t allow automated user accounts and may suspend
                   yours. Your {useToken ? "token" : "sign-in"} stays in memory
@@ -546,25 +533,42 @@ export default function Collect({
               >
                 {step ? "Back" : openSaved ? "Open saved results" : "Cancel"}
               </button>
-              <button
-                ref={submit}
-                type="submit"
-                className="primary"
-                disabled={step > 0 && !selected.length}
-              >
-                {
-                  [
-                    useToken
-                      ? "Connect"
-                      : offer
-                        ? "Download Chrome"
-                        : "Sign in with Chrome",
-                    "Continue",
-                    "Start scan",
-                  ][step]
-                }
-                <ArrowRight />
-              </button>
+              <div className="collect-next">
+                <button
+                  ref={submit}
+                  type="submit"
+                  className="primary"
+                  disabled={step > 0 && !selected.length}
+                >
+                  {
+                    [
+                      useToken
+                        ? "Connect"
+                        : offer
+                          ? "Download Chrome"
+                          : "Sign in with Chrome",
+                      "Continue",
+                      "Start scan",
+                    ][step]
+                  }
+                  <ArrowRight />
+                </button>
+                {step === 0 && (
+                  <button
+                    type="button"
+                    className="text"
+                    onClick={() => {
+                      setError("");
+                      setOffer(false);
+                      setUseToken(!useToken);
+                    }}
+                  >
+                    {useToken
+                      ? "Sign in with Chrome instead"
+                      : "Use a token instead"}
+                  </button>
+                )}
+              </div>
             </div>
           </form>
         )}

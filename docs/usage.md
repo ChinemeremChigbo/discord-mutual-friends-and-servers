@@ -40,11 +40,11 @@ Open **Mutuals** or [run it from source](../README.md#run-from-source). Without 
 
 Without kick, ban or role permissions in a server, Discord may leave offline members out of the list. The token stays in memory until the scan finishes and is sent only to Discord. It is never saved in reports or snapshots.
 
-`pictures.json` holds the Discord IDs and picture codes of people and servers that have a picture, not the pictures themselves.
+`pictures.json` holds the Discord IDs and picture codes of people and servers that have a picture, not the pictures themselves. The app loads those from Discord’s image server when it shows them, so Discord can see your internet address then, as it does when you use Discord. Without a connection you see initials instead.
 
 If the app says that Discord ended your session, check your email and Discord for a security notice, then get a new token from your browser. Repeated attempts may get your account suspended.
 
-**Members** opens when the scan finishes. Choose **Export reports** to create a new subfolder containing all five JSON files, or save a snapshot from the network menu.
+The graph opens when the scan finishes. In **List**, choose **Export reports** to create a new subfolder containing all five JSON files, or save a snapshot from the network menu.
 
 ![Scan progress for the second of two servers](collecting.png)
 

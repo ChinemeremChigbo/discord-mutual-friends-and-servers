@@ -1,84 +1,36 @@
-import {
-  Camera,
-  Gamepad2,
-  Mountain,
-  AudioLines,
-  Disc3,
-  PenTool,
-  Hash,
-  ChevronRight,
-  X,
-} from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
-import type { Entity, Point, Positions, Network } from "./model";
+import { ChevronRight, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Entity } from "./model";
+import { initial, pictureUrl } from "./pictures";
 
-export const colors = [
-  "#7555df",
-  "#367bdc",
-  "#169b84",
-  "#d3578a",
-  "#db792d",
-  "#458daf",
-  "#9261c8",
-  "#b08825",
-];
-const icons = [Gamepad2, Camera, Mountain, AudioLines, Disc3, PenTool];
-export function glyph(e: Entity, demo: boolean) {
-  return (demo && icons[e.index]) || Hash;
-}
-export function tone(e: Entity) {
-  return colors[
-    (e.kind === "person" ? e.index * 5 + 3 : e.index) % colors.length
-  ];
-}
-export type CameraState = Point & { zoom: number };
-export const centered: CameraState = { x: 0, y: 0, zoom: 1 };
 export type View = {
-  tab: "Members" | "Explore" | "Discover" | "Compare";
-  mode: "map" | "universe" | "focus" | "path";
+  tab: "Graph" | "List";
   id?: string;
   other?: string;
+  /** Choosing a second person or server to compare with. */
+  comparing?: boolean;
   friendsOnly?: boolean;
-  camera: CameraState;
-  sigma?: { x: number; y: number; ratio: number; angle: number };
 };
-export type Layout = { pins: Positions; camera: CameraState };
-export function overview(net: Network, sample = false): View {
-  const first = sample
-    ? net.overlaps.find((x) => x.a.index === 0 && x.b.index === 1)
-    : net.overlaps[0];
-  return {
-    tab: "Explore",
-    mode: net.servers.length ? "map" : "universe",
-    id: first?.a.id ?? net.servers[0]?.id,
-    other: first?.b.id,
-    camera: centered,
-  };
-}
-export function Avatar({
-  item,
-  size = 36,
-  sample = false,
-}: {
-  item: Entity;
-  size?: number;
-  sample?: boolean;
-}) {
-  const Icon = glyph(item, sample);
+
+export function Avatar({ item, size = 36 }: { item: Entity; size?: number }) {
+  const [broken, setBroken] = useState<string>();
+  const url = pictureUrl(item, size > 64 ? 256 : 128);
   return (
     <span
       className={"avatar " + item.kind}
-      style={{
-        background: tone(item),
-        width: size,
-        height: size,
-        fontSize: size * 0.38,
-      }}
+      aria-hidden="true"
+      style={{ width: size, height: size, fontSize: size * 0.42 }}
     >
-      {item.kind === "server" ? (
-        <Icon size={size * 0.55} />
+      {url && broken !== url ? (
+        <img
+          src={url}
+          alt=""
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => setBroken(url)}
+        />
       ) : (
-        Array.from(item.name)[0].toUpperCase()
+        initial(item)
       )}
     </span>
   );
@@ -87,16 +39,14 @@ export function Row({
   item,
   sub,
   open,
-  sample,
 }: {
   item: Entity;
   sub?: ReactNode;
   open: (id: string) => void;
-  sample?: boolean;
 }) {
   return (
     <button className="row" onClick={() => open(item.id)}>
-      <Avatar item={item} sample={sample} />
+      <Avatar item={item} size={32} />
       <span className="row-text">
         <strong>{item.name}</strong>
         {sub && <small>{sub}</small>}

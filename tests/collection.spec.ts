@@ -70,7 +70,7 @@ test.beforeEach(async ({ page }) => {
             return {
               state: "complete",
               body,
-              message: "Scan complete. Saved four JSON files in output.",
+              message: "Scan complete. Saved your results in output.",
               clean: true,
               ...(window as any).result,
             };
@@ -146,12 +146,11 @@ test("show the roster for a single server without friendship links", async ({
       }),
     ),
   });
-  await expect(page.getByRole("region", { name: "All members" })).toContainText(
-    "Sam",
-  );
-  await expect(page.getByRole("main")).toContainText(
-    "No friendships or other shared servers",
-  );
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await expect(page.getByRole("row", { name: /Sam/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Friends 0", exact: true }),
+  ).toBeVisible();
   // Setup is skipped next time too.
   expect(Object.keys(await page.evaluate(() => (window as any).kept))).toEqual([
     "Games",
@@ -190,9 +189,8 @@ test("setup stays open until there are results to show", async ({ page }) => {
   await dialog.getByText("Open saved results").click();
   await dialog.getByText("Open latest").click();
   await expect(dialog).toHaveCount(0);
-  await expect(
-    page.getByRole("region", { name: "Mutual friends" }),
-  ).toContainText("Sam");
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await expect(page.getByRole("main")).toContainText("Sam");
 
   // With results to go back to, scanning again can be closed.
   await page.getByRole("button", { name: "Scan again" }).click();
@@ -213,13 +211,13 @@ test("connect, choose servers and options, recover, scan and save", async ({
   const signIn = dialog.getByRole("button", { name: "Sign in with Chrome" });
   await signIn.hover();
   if (process.env.PREVIEW) await page.screenshot({ path: "build/token.png" });
-  // The hover fill needs room at the sides while the label stays level with the field.
-  const padding = await signIn.evaluate((el) =>
-    parseFloat(getComputedStyle(el).paddingLeft),
-  );
-  expect(padding).toBeGreaterThanOrEqual(8);
-  const field = await dialog.getByLabel("Discord token").boundingBox();
-  expect((await signIn.boundingBox())!.x + padding).toBeCloseTo(field!.x, 0);
+  // The other way in is plain text, centred under the main button.
+  const middle = (box: { x: number; width: number } | null) =>
+    box!.x + box!.width / 2;
+  const main = await connect.boundingBox(),
+    link = await signIn.boundingBox();
+  expect(middle(link)).toBeCloseTo(middle(main), 0);
+  expect(link!.y).toBeGreaterThan(main!.y + main!.height);
 
   await connect.click();
   await expect(dialog.getByRole("alert")).toContainText("Enter your token");
@@ -294,13 +292,11 @@ test("connect, choose servers and options, recover, scan and save", async ({
     maxMembers: 250,
     save: true,
   });
-  await expect(page.getByRole("status")).toContainText("Saved four JSON files");
-  await expect(
-    page.getByRole("region", { name: "Mutual friends" }),
-  ).toContainText("Sam");
-  await expect(
-    page.getByRole("region", { name: "Mutual servers" }),
-  ).toContainText("Music");
+  await expect(page.getByRole("status")).toContainText("Saved your results");
+  await expect(page.locator('.graph[data-ready="true"]')).toBeVisible();
+  await page.getByRole("button", { name: "List", exact: true }).click();
+  await expect(page.getByRole("main")).toContainText("Sam");
+  await expect(page.getByRole("main")).toContainText("Music");
   await expect(page.locator("header")).toBeInViewport();
   expect(
     await page

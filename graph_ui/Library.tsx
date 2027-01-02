@@ -9,7 +9,7 @@ import {
   Save,
 } from "lucide-react";
 import { Dialog, errorMessage, quantity } from "./ui";
-import { network, readData, type Network } from "./model";
+import { network, readData, type Network, type Pictures } from "./model";
 import { list, save, load, remove, type Saved, type Snapshot } from "./storage";
 
 function difference(before: Network, after: Network) {
@@ -70,7 +70,7 @@ type Props = {
   close: () => void;
   restore: (s: Snapshot) => void;
   importFile: () => void;
-  openDiscord: (text: string) => void;
+  openDiscord: (text: string, pictures?: Pictures) => void;
   setup: boolean;
 };
 export default function Library({
@@ -103,7 +103,8 @@ export default function Library({
         if (selected === null) return;
         setFolder(selected);
       }
-      openDiscord(await desktop.discord_output());
+      const results = await desktop.discord_output();
+      openDiscord(results, (await desktop.discord_pictures?.()) ?? undefined);
     }).finally(() => setLoading(false));
   }
   async function run(action: () => Promise<void>) {
@@ -163,7 +164,7 @@ export default function Library({
       {error && <p role="alert">{error}</p>}
       {!setup && (
         <section>
-          <h3>Save this network and map layout</h3>
+          <h3>Save this network</h3>
           <p className="muted">
             {quantity(net.people.length, "person")} ·{" "}
             {quantity(net.servers.length, "server")} · Saved only on this device

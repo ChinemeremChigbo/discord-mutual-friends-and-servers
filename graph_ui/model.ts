@@ -326,5 +326,3 @@ export function network(data: Dataset) {
   };
 }
 export type Network = ReturnType<typeof network>;
-export type Point = { x: number; y: number };
-export type Positions = Record<string, Point>;

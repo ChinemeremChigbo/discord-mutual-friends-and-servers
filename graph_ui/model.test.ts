@@ -75,7 +75,8 @@ describe("relationship model", () => {
   it("derives all demo totals", () => {
     const net = network(demo());
     expect(net.compare(net.servers[0], net.servers[1]).shared.length).toBe(4);
-    expect(net.people.length).toBe(52);
+    // 52 people, and you.
+    expect(net.people.length).toBe(53);
     expect(net.servers.length).toBe(6);
   });
 });
@@ -103,37 +104,32 @@ describe("server member reports", () => {
       Music: {},
     };
     const net = network(readData(info));
-    const viewer = net.get(net.viewer!);
     const [games, music] = reportServers(net, false);
-    expect(reportServers(net, false).map((s) => s.name)).toEqual([
-      "Games",
-      "Music",
+    expect([games.name, music.name]).toEqual(["Games", "Music"]);
+    const names = (items: { name: string }[]) => items.map((i) => i.name);
+    const rows = memberReport(net, games).map((row) => [
+      row.person.name,
+      row.friend,
+      names(row.friends),
+      names(row.servers),
     ]);
-    const report = memberReport(net, games, viewer);
-    expect(report.total).toBe(3);
-    expect(report.friends.map((r) => r.person.name)).toEqual(["Sky"]);
-    expect(report.mutualFriends.map((r) => [r.person.name, r.friends])).toEqual(
-      [
-        ["Pat", ["Sam", "Alex"]],
-        ["Alex", ["Sam"]],
-      ],
-    );
-    expect(report.mutualServers.map((r) => r.servers)).toEqual([
-      ["Other"],
-      ["Music"],
+    expect(rows).toEqual([
+      ["Sky", true, [], ["Music"]],
+      ["Alex", false, ["Sam"], []],
+      ["Pat", false, ["Sam", "Alex"], ["Other"]],
     ]);
-    expect(memberReport(net, music, viewer).total).toBe(0);
+    expect(memberReport(net, music)).toEqual([]);
   });
   it("uses the viewer's actual friends and memberships for versioned networks", () => {
     const net = network(readData({ ...example, viewerId: "101" }));
-    const report = memberReport(net, net.servers[0], net.get(net.viewer!));
-    expect(report.total).toBe(1);
-    expect(report.friends[0].person.name).toBe("Elio");
-    expect(report.mutualServers).toEqual([]);
-    expect(
-      memberReport(net, net.servers[1], net.get(net.viewer!)).mutualFriends[0]
-        .friends,
-    ).toEqual(["Elio"]);
+    const [elio, ...others] = memberReport(net, net.servers[0]);
+    expect(others).toEqual([]);
+    expect(elio.person.name).toBe("Elio");
+    expect(elio.friend).toBe(true);
+    expect(elio.servers).toEqual([]);
+    const june = memberReport(net).find((row) => row.person.name === "June")!;
+    expect(june.friend).toBe(false);
+    expect(june.friends).toEqual([elio.person]);
     expect(reportServers(network(readData(example)), false)).toEqual([]);
   });
 });
