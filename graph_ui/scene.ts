@@ -197,6 +197,7 @@ export class Scene implements GraphControl {
     private net: Network,
     private select: (id?: string) => void,
     failed: () => void,
+    private noPictures: () => void,
   ) {
     const viewer = net.viewer ? net.get(net.viewer) : undefined;
     for (const item of [...net.servers, ...net.people]) {
@@ -510,6 +511,11 @@ export class Scene implements GraphControl {
       .map((i) => ({ i, url: pictureUrl(this.nodes[i].item, size as 64) }))
       .filter((x) => x.url)
       .reverse();
+    let left = waiting.length;
+    const finished = () => {
+      // One picture can be missing because someone changed theirs. All of them means no connection.
+      if (!--left && !this.loaded.size && this.alive) this.noPictures();
+    };
     const next = () => {
       const job = waiting.pop();
       if (!job || !this.alive) return;
@@ -526,10 +532,14 @@ export class Scene implements GraphControl {
           this.texture.needsUpdate = true;
           this.refresh();
         }, 120);
+        finished();
         next();
       };
       // The initial stays.
-      image.onerror = next;
+      image.onerror = () => {
+        finished();
+        next();
+      };
       image.src = job.url!;
     };
     for (let i = 0; i < 8; i++) next();

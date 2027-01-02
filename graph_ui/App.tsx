@@ -44,6 +44,8 @@ export default function App() {
   const [dark, setDark] = useState(savedTheme() !== "light");
   /** This computer can't draw the graph, so only the list is offered. */
   const [flat, setFlat] = useState(false);
+  const [offline, setOffline] = useState(false),
+    [hushed, setHushed] = useState(false);
   const [modal, setModal] = useState<Modal>(),
     [query, setQuery] = useState("");
   const [notice, setNotice] = useState<{
@@ -102,6 +104,8 @@ export default function App() {
     setName(title);
     setSample(isSample);
     setWithin(undefined);
+    setOffline(false);
+    setHushed(false);
     setView(flat ? { tab: "List" } : home);
     setPast([]);
     setFuture([]);
@@ -353,6 +357,7 @@ export default function App() {
             paused={v.tab !== "Graph"}
             select={(id) => (id ? open(id) : unselect())}
             control={graph}
+            noPictures={() => setOffline(true)}
             failed={() => {
               setFlat(true);
               setView({ tab: "List" });
@@ -362,6 +367,18 @@ export default function App() {
               });
             }}
           />
+        )}
+        {offline && !hushed && (
+          <div className={"banner" + (details ? " beside" : "")} role="status">
+            Profile pictures couldn’t load. Check your connection.
+            <button
+              className="icon"
+              aria-label="Dismiss"
+              onClick={() => setHushed(true)}
+            >
+              <X />
+            </button>
+          </div>
         )}
         {details && (
           <Sidebar

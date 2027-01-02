@@ -15,6 +15,8 @@ type Props = {
   select: (id?: string) => void;
   control: React.RefObject<GraphControl | null>;
   failed: () => void;
+  /** No profile picture could load. */
+  noPictures: () => void;
 };
 
 /** The 3D graph. Everything that moves lives in Scene, outside React. */
@@ -32,6 +34,7 @@ export default function Graph(props: Props) {
         net,
         (id) => latest.current.select(id),
         () => latest.current.failed(),
+        () => latest.current.noPictures(),
       );
     } catch (e) {
       console.warn("The 3D graph couldn't start.", e);

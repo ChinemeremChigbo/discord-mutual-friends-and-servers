@@ -544,3 +544,26 @@ test("stop a scan and return to setup", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(dialog).toContainText("Scan options");
 });
+
+const code = "123456789012345678/" + "0".repeat(32);
+const pictures = { people: { Sam: code, Alex: code }, servers: {} };
+
+async function openSaved(page: Page) {
+  const dialog = page.getByRole("dialog");
+  await dialog.getByText("Open saved results").click();
+  await dialog.getByText("Open latest").click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.graph[data-ready="true"]')).toBeVisible();
+}
+
+test("say when pictures can't load", async ({ page }) => {
+  await page.route("https://cdn.discordapp.com/**", (route) => route.abort());
+  await page.evaluate((pictures) => {
+    (window as any).pywebview.api.discord_pictures = async () => pictures;
+  }, pictures);
+  await openSaved(page);
+  const banner = page.locator(".banner");
+  await expect(banner).toContainText("Check your connection");
+  await banner.getByRole("button", { name: "Dismiss" }).click();
+  await expect(banner).toHaveCount(0);
+});

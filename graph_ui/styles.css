@@ -377,6 +377,25 @@ kbd {
   right: 372px;
 }
 
+.banner {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 32px);
+  padding: 4px 4px 4px 14px;
+  background: var(--panel);
+  border-radius: 8px;
+}
+.banner.beside {
+  left: calc(50% - 178px);
+  max-width: calc(100% - 404px);
+}
+
 /* Details */
 aside {
   position: absolute;
