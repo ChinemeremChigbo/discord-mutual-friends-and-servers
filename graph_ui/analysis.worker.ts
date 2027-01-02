@@ -26,3 +26,5 @@ self.onmessage = ({ data }: { data: { ids: string[]; edges: Pair[] } }) => {
   });
   self.postMessage({ positions });
 };
+
+export type LayoutRequest = { servers: boolean[]; links: [number, number][] };
