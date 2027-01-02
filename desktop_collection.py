@@ -1,18 +1,16 @@
 """One cancellable desktop operation. Only completed results cross the bridge."""
-import json
 import logging
 import time
 from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from threading import Event, Lock, Thread
 
-from account_collection import (ChromeMissing, TokenNeeded, TokenRefused, account_servers, saved_token,
-                                scan_account)
+from account_collection import (ChromeMissing, TokenNeeded, TokenRefused, account_servers, scan_account)
+from results import check_size
 
 
 class Collection:
-    def __init__(self, max_bytes):
-        self._max_bytes = max_bytes
+    def __init__(self):
         self._lock = Lock()
         self._job = 0
         self._stop = Event()
@@ -24,7 +22,7 @@ class Collection:
         self._account_token = None
 
     def connect_account(self, token, sign_in, download=False):
-        token = token.strip() or saved_token()
+        token = token.strip()
         if not token and not sign_in:
             raise ValueError("Enter your token or sign in with Chrome.")
 
@@ -84,18 +82,12 @@ class Collection:
 
         def work(progress, check_cancel):
             with self._refusal_forgets(token):
-                info, pictures, message, clean = scan_account(token, options, folder, progress,
+                body, pictures, message, clean = scan_account(token, options, folder, progress,
                                                               check_cancel)
-            return dict(state="complete", body=self._body(info), pictures=pictures, message=message,
-                        clean=clean)
+            check_size(body)
+            return dict(state="complete", body=body, pictures=pictures, message=message, clean=clean)
 
         return self._begin(work)
-
-    def _body(self, info):
-        body = json.dumps(info, ensure_ascii=False, separators=(",", ":"))
-        if len(body.encode()) > self._max_bytes:
-            raise ValueError("Results exceed 32 MB. Choose fewer servers and try again.")
-        return body
 
     def _begin(self, work):
         with self._lock:

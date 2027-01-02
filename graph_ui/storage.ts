@@ -10,7 +10,6 @@ export type Saved = { id: number; name: string; created: number };
 /** A server you can scan. Discord's member count is approximate and can be missing. */
 export type Server = Entry & { members: number | null };
 export type CollectionOptions = {
-  savedToken: boolean;
   /** The app still remembers a sign-in from since it was opened. */
   signedIn: boolean;
   /** The folder that scans are saved in. */

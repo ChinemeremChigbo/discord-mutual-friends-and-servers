@@ -1,13 +1,9 @@
-"""Scan with the user's own account through core.MyClient, as the original app did."""
+"""Connects to Discord with the user's own account, lists its servers and scans them."""
 import asyncio
-from pathlib import Path
+import json
 
-from output_paths import SERVER_INFO
-
-# Seconds between members, and a long pause after every 100. The time estimate uses the same values.
-SLEEP_TIME = 3
-PERIOD_MAX_MEMBERS = 100
-PAUSE_DURATION = 300
+from pace import BATCH, DELAY, PAUSE, Pace
+from results import SERVER_INFO, save_results
 
 
 class ChromeMissing(ValueError):
@@ -20,15 +16,6 @@ class TokenNeeded(ValueError):
 
 class TokenRefused(TokenNeeded):
     """Discord didn't accept a token."""
-
-
-def saved_token():
-    """The TOKEN entry of the project's .env file, which main.py also uses."""
-    try:
-        from dotenv import dotenv_values
-    except ImportError:
-        return ""
-    return (dotenv_values(Path(__file__).with_name(".env")).get("TOKEN") or "").strip()
 
 
 def _run(make_client, work, check_cancel):
@@ -87,7 +74,7 @@ def account_servers(token, check_cancel=lambda: None):
 
 
 def scan_account(token, options, folder, progress, check_cancel):
-    """Save the scan to folder. Return it as (server_info, pictures, message, clean)."""
+    """Save the scan to folder. Return it as (JSON, pictures, message, clean)."""
     servers = options.get("servers")
     if not servers or not all(isinstance(key, str) and key.isdecimal() for key in servers):
         raise ValueError("Choose at least one server.")
@@ -100,24 +87,8 @@ def scan_account(token, options, folder, progress, check_cancel):
 
     from core import MyClient, why_lost
 
-    client = None
-
     def make_client():
-        nonlocal client
-        client = MyClient(
-            sleep_time=SLEEP_TIME,
-            output_verbosity=2,
-            print_info=False,
-            write_to_json=False,
-            output_path="",
-            include_servers=servers,
-            include_channels=[],
-            max_members=limit or 2**63,
-            period_max_members=PERIOD_MAX_MEMBERS,
-            pause_duration=PAUSE_DURATION,
-            report_progress=progress,
-        )
-        return client
+        return MyClient(servers, limit, Pace(DELAY, BATCH, PAUSE), progress)
 
     async def scan(client):
         try:
@@ -128,8 +99,9 @@ def scan_account(token, options, folder, progress, check_cancel):
             client.stopped = why_lost(error)
         if client.scan_error:
             raise client.scan_error
+        return client
 
-    _run(make_client, scan, check_cancel)
+    client = _run(make_client, scan, check_cancel)
     check_cancel()
     info = client.server_info
     read = len(set().union(*info.values()))
@@ -153,14 +125,12 @@ def scan_account(token, options, folder, progress, check_cancel):
     if client.stopped:
         kept = "1 member" if read == 1 else f"{read:,} members"
         done = f"Scan stopped early. {client.stopped} Kept the {kept} read so far."
+    body = json.dumps(info, ensure_ascii=False, separators=(",", ":"))
     if client.stopped and (folder / SERVER_INFO).exists():
         message = f"{done} Your saved files are unchanged. To save this too, open List and choose Export reports."
     else:
         try:
-            client.write_data_to_json(
-                info, client.get_friends(info), client.get_mutual_friends(info, 2),
-                client.get_mutual_servers(info, 2), str(folder),
-            )
+            save_results(folder, body, client.pictures)
             message = f"{done} Saved your results in {folder.name}."
         except OSError:
             # Never lose a long scan to a full disk or read-only folder.
@@ -170,4 +140,4 @@ def scan_account(token, options, folder, progress, check_cancel):
     if client.pace.limits:
         times = "once" if client.pace.limits == 1 else f"{client.pace.limits} times"
         notes.append(f"Discord asked us to slow down {times}.")
-    return info, client.pictures, " ".join([message, *notes, *problems]), not (problems or client.stopped)
+    return body, client.pictures, " ".join([message, *notes, *problems]), not (problems or client.stopped)

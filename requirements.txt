@@ -1,8 +1,7 @@
 pywebview==6.2.1
-# Account scans in the app and in main.py
+# Account scans
 discord.py-self==2.1.0
 # Discord blocks connections from older versions
 curl_cffi>=0.18.0
-python-dotenv==1.2.1
 # Opens Chrome for sign-in
 selenium==4.40.0

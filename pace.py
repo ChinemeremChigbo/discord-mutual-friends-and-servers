@@ -1,10 +1,15 @@
-"""How fast to ask Discord for profiles. Starts at the chosen delay and only ever slows down from it."""
+"""How fast to ask Discord for profiles. Starts at the usual delay and only ever slows down from it."""
 import logging
 from collections import deque
 from contextlib import suppress
 
 # How the Discord library reports that Discord asked it to wait. It waits and retries by itself.
 LIMITED = "We are being rate limited. %s %s responded with 429. Retrying in"
+
+# Seconds between members, and a long pause after every batch. The estimate in estimate.ts matches these.
+DELAY = 3
+BATCH = 100
+PAUSE = 300
 
 
 class Pace:

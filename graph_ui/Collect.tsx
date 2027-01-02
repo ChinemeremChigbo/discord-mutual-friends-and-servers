@@ -49,7 +49,7 @@ export default function Collect({
   close,
   complete,
 }: Props) {
-  const { savedToken, signedIn, output } = options;
+  const { signedIn, output } = options;
   /** Read at most this many members of each server. */
   const [limit, setLimit] = useState<number>();
   const [stopping, setStopping] = useState(false);
@@ -116,7 +116,7 @@ export default function Collect({
   async function run() {
     if (active.current) return;
     setError("");
-    if (step === 0 && !signedIn && !signingIn && !savedToken && !token.trim())
+    if (step === 0 && !signedIn && !signingIn && !token.trim())
       return setError("Enter your token or sign in to Discord.");
     const request: { job?: number } = {};
     active.current = request;
@@ -301,18 +301,14 @@ export default function Collect({
                 {way === "token" && (
                   <>
                     <label>
-                      Discord token {savedToken && "(optional)"}
+                      Discord token
                       <input
                         autoFocus
                         type="password"
                         autoComplete="off"
                         spellCheck={false}
                         value={token}
-                        placeholder={
-                          savedToken
-                            ? "Use TOKEN from .env"
-                            : "Paste your token"
-                        }
+                        placeholder="Paste your token"
                         onChange={(e) => setToken(e.target.value)}
                       />
                     </label>

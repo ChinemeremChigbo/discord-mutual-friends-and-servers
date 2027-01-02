@@ -32,7 +32,6 @@ test.beforeEach(async ({ page }) => {
         api: {
           initial_file: async () => null,
           collection_options: async () => ({
-            savedToken: false,
             output: "output",
             demo: false,
           }),

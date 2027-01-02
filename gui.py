@@ -12,13 +12,8 @@ import time
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from account_collection import saved_token
 from desktop_collection import Collection
-from member_reports import summaries
-from output_paths import SERVER_INFO, default_output_path, normalize_output_path
-from pictures import read_pictures, write_pictures
-
-MAX_BYTES = 32 * 1024 * 1024
+from results import MAX_BYTES, SERVER_INFO, check_size, read_network, read_pictures, save_results
 
 
 def app_directory() -> Path:
@@ -29,19 +24,8 @@ def app_directory() -> Path:
     return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "Mutuals"
 
 
-def read_network(path: Path) -> str:
-    try:
-        with path.open("rb") as stream:
-            data = stream.read(MAX_BYTES + 1)
-    except FileNotFoundError:
-        raise ValueError(f"Could not find {path.name}. Check the selected folder.") from None
-    if len(data) > MAX_BYTES:
-        raise ValueError("Choose a file smaller than 32 MB.")
-    return data.decode("utf-8-sig")
-
-
 class Desktop:
-    """The bridge accepts snapshot IDs, never arbitrary filesystem paths."""
+    """The functions the page can call. They accept the IDs of saved copies, never file paths."""
 
     def __init__(self, directory: Path, initial: Path | None = None,
                  output: Path | None = None, demo: bool = False):
@@ -51,11 +35,10 @@ class Desktop:
         self._results = output
         self._output = output
         self._demo = demo
-        self._collection = Collection(MAX_BYTES)
+        self._collection = Collection()
 
     def collection_options(self):
         return {
-            "savedToken": bool(saved_token()),
             "signedIn": self._collection.signed_in(),
             "output": self._results.name if self._results else None,
             "demo": self._demo,
@@ -71,13 +54,8 @@ class Desktop:
         """Remember results opened from setup, so the app starts with them next time."""
         if self._results is None or (self._results / SERVER_INFO).exists():
             return
-        if not isinstance(body, str) or len(body.encode()) > MAX_BYTES:
-            raise ValueError("Results exceed 32 MB.")
-        summaries(json.loads(body))
-        folder = self._results_folder()
-        folder.mkdir(parents=True, exist_ok=True)
-        write_pictures(folder, pictures)
-        (folder / SERVER_INFO).write_text(body, encoding="utf-8")
+        check_size(body)
+        save_results(self._results_folder(), body, pictures)
 
     def connect_account(self, token, sign_in=False, download=False):
         return self._collection.connect_account(token, sign_in, download)
@@ -100,20 +78,13 @@ class Desktop:
     def export_reports(self, body, pictures=None):
         import webview
 
-        if not isinstance(body, str) or len(body.encode()) > MAX_BYTES:
-            raise ValueError("Reports exceed 32 MB.")
-        info = json.loads(body)
-        reports = summaries(info, 3)
+        check_size(body)
         result = webview.windows[0].create_file_dialog(webview.FileDialog.FOLDER)
         if not result:
             return None
         parent = Path(result if isinstance(result, str) else result[0])
         folder = Path(tempfile.mkdtemp(prefix=time.strftime("Mutuals-%Y-%m-%d-"), dir=parent))
-        # Publish server_info.json last so an interrupted export cannot be reopened as complete.
-        for key, rows in reports.items():
-            (folder / f"{key}.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
-        write_pictures(folder, pictures)
-        (folder / SERVER_INFO).write_text(body, encoding="utf-8")
+        save_results(folder, body, pictures)
         self._output = folder
         return folder.name
 
@@ -162,8 +133,7 @@ class Desktop:
     def save_snapshot(self, name, body):
         if not isinstance(name, str) or not name.strip() or len(name) > 160:
             raise ValueError("Choose a name with 1–160 characters.")
-        if not isinstance(body, str) or len(body.encode()) > MAX_BYTES:
-            raise ValueError("This snapshot exceeds 32 MB.")
+        check_size(body)
         if not isinstance(json.loads(body), dict):
             raise ValueError("Invalid snapshot.")
         with self._database() as db:
@@ -218,10 +188,7 @@ def dock_icon() -> str | None:
 def startup_files(args: argparse.Namespace) -> tuple[Path | None, Path]:
     # Installed apps have no project folder, so they keep results beside the snapshots.
     installed = getattr(sys, "frozen", False)
-    output = app_directory() / "results" if installed else Path(default_output_path())
-    if args.output_path is not None:
-        output = Path(normalize_output_path(args.output_path))
-        return output / SERVER_INFO, output
+    output = app_directory() / "results" if installed else Path(__file__).resolve().parent / "output"
     if args.file:
         path = args.file.expanduser()
         return path, path.parent if path.name == SERVER_INFO else output
@@ -233,8 +200,7 @@ def startup_files(args: argparse.Namespace) -> tuple[Path | None, Path]:
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Show friends and mutuals by Discord server.")
     source = parser.add_mutually_exclusive_group()
-    source.add_argument("file", nargs="?", type=Path, help="JSON network file")
-    source.add_argument("-o", "--output_path", help="Folder containing server_info.json")
+    source.add_argument("file", nargs="?", type=Path, help="Results to open, such as server_info.json")
     source.add_argument("--demo", action="store_true", help="Start with the fictional network")
     parser.add_argument("--smoke-test", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--verify-ui", action="store_true", help=argparse.SUPPRESS)

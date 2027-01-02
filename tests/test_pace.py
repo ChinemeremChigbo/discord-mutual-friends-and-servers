@@ -3,17 +3,15 @@ import asyncio
 import inspect
 import json
 import logging
-import tempfile
 import unittest
 from contextlib import suppress
-from pathlib import Path
 from unittest.mock import Mock, patch
 
 import aiohttp
 import discord
 import discord.http
 
-from core import MyClient, run_client
+from core import MyClient
 from pace import LIMITED, LimitListener, Pace
 from test_account import AccountCase, Fake, member
 
@@ -199,10 +197,8 @@ class ScanPaceTests(AccountCase):
         tries = self.crowd(4, profile)
         original = MyClient.__init__
 
-        def init(client, **kwargs):
-            report = kwargs["report_progress"]
-            kwargs["report_progress"] = lambda *a, **k: (reports.append(k), report(*a, **k))
-            original(client, **kwargs)
+        def init(client, servers, limit, pace, report):
+            original(client, servers, limit, pace, lambda *a, **k: (reports.append(k), report(*a, **k)))
 
         self.quick.stop()
         with patch.object(MyClient, "__init__", init), patch("core.asyncio.sleep", sleep):
@@ -222,7 +218,7 @@ class ScanPaceTests(AccountCase):
                 pauses.append(seconds)
             await real(0)
 
-        with patch("account_collection.PERIOD_MAX_MEMBERS", 2), patch("core.asyncio.sleep", sleep):
+        with patch("account_collection.BATCH", 2), patch("core.asyncio.sleep", sleep):
             self.connect()
             self.wait(self.api.scan_account(self.options()))
         self.assertEqual(len(pauses), 1)
@@ -240,19 +236,3 @@ class ScanPaceTests(AccountCase):
                 result = self.scan()
                 self.assertEqual(result["state"], "error")
                 self.assertIn(message, result["message"])
-
-    def test_command_line_keeps_partial_results_apart(self):
-        tries = self.crowd(9, lambda *_: refusal(401) if len(tries) > 2 else None)
-
-        def run(client, token):
-            asyncio.run(client.start(token))
-
-        with tempfile.TemporaryDirectory() as folder, patch.object(discord.Client, "run", run):
-            (Path(folder) / "server_info.json").write_text("complete results")
-            settings = dict(sleep_time=0.001, output_verbosity=2, print_info=False, write_to_json=True,
-                            output_path=folder, include_servers=["10"], include_channels=[],
-                            max_members=99, period_max_members=100, pause_duration=0)
-            with self.assertRaisesRegex(SystemExit, "ended your session"):
-                run_client(token="fake-account", **settings)
-            self.assertEqual((Path(folder) / "server_info.json").read_text(), "complete results")
-            self.assertEqual(len(json.loads((Path(folder) / "partial/server_info.json").read_text())["Games"]), 2)

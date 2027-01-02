@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from gui import Desktop, dock_icon, startup_files
-from main import main
 
 
 class BridgeTests(unittest.TestCase):
@@ -47,12 +46,14 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(Desktop(self.folder, path).initial_file(), '{"version":1}')
 
     def test_default_discord_output_and_setup_fallback(self):
-        args = argparse.Namespace(output_path=None, file=None, demo=False)
-        path = self.folder / "server_info.json"
-        with patch("gui.default_output_path", return_value=str(self.folder)):
-            self.assertEqual(startup_files(args), (None, self.folder))
+        args = argparse.Namespace(file=None, demo=False)
+        output = self.folder.resolve() / "output"
+        path = output / "server_info.json"
+        with patch("gui.__file__", str(self.folder / "gui.py")):
+            self.assertEqual(startup_files(args), (None, output))
+            output.mkdir()
             path.write_text('{"Guild": {}}')
-            self.assertEqual(startup_files(args), (path, self.folder))
+            self.assertEqual(startup_files(args), (path, output))
             with (
                 patch.object(sys, "frozen", True, create=True),
                 patch("gui.app_directory", return_value=self.folder / "app"),
@@ -63,22 +64,24 @@ class StorageTests(unittest.TestCase):
                 (results / "server_info.json").write_text('{"Guild": {}}')
                 self.assertEqual(startup_files(args), (results / "server_info.json", results))
             args.demo = True
-            self.assertEqual(startup_files(args), (None, self.folder))
+            self.assertEqual(startup_files(args), (None, output))
             args.demo = False
             args.file = self.folder / "example.json"
-            self.assertEqual(startup_files(args), (args.file, self.folder))
+            self.assertEqual(startup_files(args), (args.file, output))
+            # Opening someone's results also makes their folder the place to save.
+            args.file = self.folder / "other" / "server_info.json"
+            self.assertEqual(startup_files(args), (args.file, self.folder / "other"))
 
-    def test_custom_output_is_reread_and_size_limited(self):
-        args = argparse.Namespace(output_path=str(self.folder), file=None, demo=False)
-        api = Desktop(self.folder / "app", *startup_files(args))
+    def test_results_are_reread_and_size_limited(self):
         path = self.folder / "server_info.json"
+        api = Desktop(self.folder / "app", path, self.folder)
         with self.assertRaisesRegex(ValueError, "server_info.json"):
             api.initial_file()
         path.write_text('{"First": {}}', encoding="utf-8-sig")
         self.assertEqual(api.initial_file(), '{"First": {}}')
         path.write_text('{"Second": {}}')
         self.assertEqual(api.discord_output(), '{"Second": {}}')
-        with patch("gui.MAX_BYTES", 5), self.assertRaises(ValueError):
+        with patch("results.MAX_BYTES", 5), self.assertRaises(ValueError):
             api.discord_output()
 
     def test_native_folder_selection_and_cancel(self):
@@ -99,8 +102,8 @@ class StorageTests(unittest.TestCase):
     def test_results_opened_from_setup_are_kept_once(self):
         folder = self.folder / "app" / "results"
         api = Desktop(self.folder / "app", output=folder)
-        with self.assertRaises(ValueError):
-            api.keep_results('{"Games": {"Sam": {}}}')
+        with patch("results.MAX_BYTES", 5), self.assertRaises(ValueError):
+            api.keep_results('{"Games": {}}')
         self.assertFalse(folder.exists())
         body = '{"Games": {"Sam": {"is_friend": true, "mutual_friends": [], "mutual_servers": []}}}'
         api.keep_results(body)
@@ -109,15 +112,6 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(folder.parent.stat().st_mode & 0o077, 0)
         api.keep_results('{"Other": {}}')
         self.assertEqual((folder / "server_info.json").read_text(), body)
-
-    def test_view_command_skips_discord_and_credentials(self):
-        with (
-            patch.dict(sys.modules, core=None, get_token=None, dotenv=None),
-            patch.object(sys, "argv", ["main.py", "--view", "-o", str(self.folder)]),
-            patch("gui.main") as viewer,
-        ):
-            main()
-            viewer.assert_called_once_with(["-o", str(self.folder)])
 
     def test_dock_icon_is_only_for_mac_source_runs(self):
         with patch.object(sys, "platform", "darwin"), patch.object(Path, "is_file", return_value=True):

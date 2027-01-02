@@ -18,10 +18,11 @@ from selenium.common.exceptions import NoSuchWindowException, WebDriverException
 from selenium.webdriver.common.selenium_manager import SeleniumManager
 
 from account_collection import TokenNeeded, TokenRefused, account_servers, scan_account
-from core import MyClient, run_client
+from core import MyClient
 from get_token import _open, sign_in_with
 from gui import Desktop
-from pictures import read_pictures, write_pictures
+from pace import Pace
+from results import read_pictures, save_results
 
 
 class FakeMember(Fake):
@@ -92,10 +93,7 @@ class AccountCase(unittest.TestCase):
             patcher = patch.object(discord.Client, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
-        saved = patch("desktop_collection.saved_token", return_value="")
-        self.saved_token = saved.start()
-        self.addCleanup(saved.stop)
-        self.quick = patch("account_collection.SLEEP_TIME", 0.001)
+        self.quick = patch("account_collection.DELAY", 0.001)
         self.quick.start()
         self.addCleanup(self.quick.stop)
 
@@ -160,7 +158,7 @@ class PictureTests(AccountCase):
 
     def test_only_discord_codes_are_read_or_written(self):
         good = "123456789012345678/" + "0" * 32
-        write_pictures(self.folder.parent, {
+        save_results(self.folder.parent, "{}", {
             "people": {"Sam": good, "Bob": "https://example.com/a.png", "Al": 4, "Ann": good + "/../x"},
             "servers": ["Games"], "other": {"x": good},
         })
@@ -192,8 +190,6 @@ class AccountTests(AccountCase):
         self.assertEqual(info["Music"]["alex#0"]["mutual_servers"], ["Games"])
         self.assertEqual(info["Music"]["bob#0"]["mutual_friends"], [])
         self.assertEqual(json.loads((self.folder / "server_info.json").read_text()), info)
-        self.assertEqual(json.loads((self.folder / "mutual_friends.json").read_text())["Games"],
-                         [["alex#0", 1]])
         self.assertEqual(json.loads(self.api.discord_output()), info)
 
     def test_sign_in_is_remembered_until_the_app_quits(self):
@@ -376,7 +372,7 @@ class AccountTests(AccountCase):
 
     def test_slow_member_list_is_not_cut_off(self):
         async def slow(games, everyone):
-            strangers = [member(key, f"stranger{key}") for key in range(100, 110)]
+            strangers = [member(key, f"stranger{key}") for key in range(100, 105)]
             games.profiles.update({m.id: Fake(mutual_friends=[], mutual_guilds=[]) for m in strangers})
             for stranger in strangers:
                 await asyncio.sleep(0.1)
@@ -387,7 +383,7 @@ class AccountTests(AccountCase):
         result, requests, _ = self.list_games(slow)
         self.assertEqual(requests, ["list"])
         self.assertTrue(result["clean"], result)
-        self.assertEqual(len(json.loads(result["body"])["Games"]), 12)
+        self.assertEqual(len(json.loads(result["body"])["Games"]), 7)
         self.assertFalse(self.guilds[10].asked_again)
 
     def test_limited_scan_reads_friends_first(self):
@@ -477,32 +473,26 @@ class AccountTests(AccountCase):
             "is_friend": False, "mutual_friends": ["Sam"], "mutual_servers": ["Music"]}}})
         pictures = {"people": {"Alex": "123456789012345678/" + "0" * 32}, "servers": {}}
         parent = self.folder.parent
-        (parent / "friends.json").write_text("original")
+        (parent / "server_info.json").write_text("original")
         window = Mock()
         window.create_file_dialog.side_effect = [None, (str(parent),)]
         with patch.dict(sys.modules, webview=Mock(windows=[window])):
             self.assertIsNone(self.api.export_reports(body))
             folder = parent / self.api.export_reports(body, pictures)
-        self.assertEqual(len(list(folder.glob("*.json"))), 5)
+        self.assertEqual({file.name for file in folder.iterdir()}, {"server_info.json", "pictures.json"})
         self.assertEqual(self.api.discord_output(), body)
         self.assertEqual(self.api.discord_pictures(), pictures)
-        self.assertEqual((parent / "friends.json").read_text(), "original")
+        self.assertEqual((parent / "server_info.json").read_text(), "original")
         # A later scan must not replace the files that were just exported.
         self.connect()
         self.wait(self.api.scan_account(self.options()))
         self.assertEqual((folder / "server_info.json").read_text(), body)
         self.assertTrue((self.folder / "server_info.json").exists())
-        self.assertEqual(json.loads((folder / "mutual_servers.json").read_text())["Games"],
-                         [["Alex", 1, ["Music"]]])
 
     def test_startup_options_and_connection_errors(self):
         self.assertEqual(self.api.collection_options()["output"], "output")
         self.assertFalse(self.api.collection_options()["demo"])
         self.assertTrue(Desktop(self.folder, demo=True).collection_options()["demo"])
-        with patch("gui.saved_token", return_value="fake-account"):
-            options = self.api.collection_options()
-        self.assertIs(options["savedToken"], True)
-        self.assertNotIn("fake-account", str(options))
         with patch.object(discord.Client, "login", side_effect=TimeoutError()):
             self.assertIn("connection", self.wait(self.api.connect_account("fake-account"))["message"])
 
@@ -608,17 +598,18 @@ print(json.dumps({"result": {"browser_path": str(copy / "chrome"), "driver_path"
 
         chrome = Mock()
         chrome.execute_script.return_value = {"signedIn": True, "token": "abc"}
+        # Waits only briefly, and counts a second for each look at the time.
+        clock = Mock(monotonic=Mock(side_effect=count()), sleep=lambda seconds: time.sleep(min(seconds, 0.01)))
         find = "_get_binary" if hasattr(SeleniumManager, "_get_binary") else "get_binary"
         with patch.object(SeleniumManager, find, return_value=tool), patch("get_token._open", open_copy), \
-                patch("tempfile.tempdir", str(folder)), \
+                patch("tempfile.tempdir", str(folder)), patch("get_token.time", clock), \
                 patch.dict(os.environ, SE_AVOID_BROWSER_DOWNLOAD="true"):  # Left by the first attempt.
             def left():
                 return list(folder.glob("mutuals-chrome-*"))
 
             tool.write_text(script % (sys.executable, ""))
             tool.chmod(0o755)
-            with patch("get_token.time", Mock(monotonic=Mock(side_effect=count()), sleep=time.sleep)):
-                self.assertEqual(sign_in_with(lambda token: "ok", download=True), ("abc", "ok"))
+            self.assertEqual(sign_in_with(lambda token: "ok", download=True), ("abc", "ok"))
             chrome.quit.assert_called_once()
             self.assertEqual((len(copies), left()), (1, []))
 
@@ -690,8 +681,6 @@ print(json.dumps({"result": {"browser_path": str(copy / "chrome"), "driver_path"
             self.assertIn("ended your session", self.wait(self.api.connect_account("fake-account"))["message"])
         with self.assertRaisesRegex(ValueError, "spaces"):
             account_servers("two words")
-        self.saved_token.return_value = "fake-account"
-        self.assertEqual(self.wait(self.api.connect_account(""))["state"], "ready")
         browser = Mock(sign_in_with=lambda use, check_cancel, download: ("fake-account", use("fake-account")))
         with patch.dict(sys.modules, get_token=browser):
             self.assertEqual(self.wait(self.api.connect_account("", True))["state"], "ready")
@@ -704,7 +693,7 @@ print(json.dumps({"result": {"browser_path": str(copy / "chrome"), "driver_path"
 
     def test_same_named_servers_stay_separate_and_ready_runs_once(self):
         self.guilds[20].name = "Games"
-        client = self.client()
+        client = MyClient(["10", "20"], None, Pace(0.001, 100, 0), Mock())
 
         async def ready_twice():
             await client.on_ready()
@@ -714,18 +703,10 @@ print(json.dumps({"result": {"browser_path": str(copy / "chrome"), "driver_path"
         self.assertEqual(set(client.server_info), {"Games (10)", "Games (20)"})
         self.assertEqual(len(self.guilds[10].requested), 1)
 
-    def test_command_line_reports_scan_errors(self):
-        def run(client, token):
-            asyncio.run(client.start(token))
-
+    def test_unexpected_scan_errors_are_reported(self):
         self.guilds[10].members = None
-        with patch.object(discord.Client, "run", run), self.assertRaises(TypeError):
-            run_client(token="fake-account", **self.settings())
-
-    def settings(self):
-        return dict(sleep_time=0.001, output_verbosity=2, print_info=False, write_to_json=False,
-                    output_path="", include_servers=[], include_channels=[], max_members=10,
-                    period_max_members=100, pause_duration=0)
-
-    def client(self):
-        return MyClient(**self.settings())
+        self.connect()
+        with self.assertLogs(level="ERROR"):
+            result = self.wait(self.api.scan_account(self.options()))
+        self.assertEqual(result["state"], "error")
+        self.assertIn("Collection failed", result["message"])

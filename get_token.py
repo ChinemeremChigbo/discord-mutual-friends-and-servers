@@ -126,10 +126,10 @@ def _chrome(download, check_cancel):
         if driver:
             _close(driver)
         # Windows may hold on to the files for a moment after Chrome closes.
-        for _ in range(10):
-            if not folder or not os.path.exists(folder):
-                break
+        for _ in range(10 if folder else 0):
             shutil.rmtree(folder, ignore_errors=True)
+            if not os.path.exists(folder):
+                break
             time.sleep(0.2)
 
 
@@ -188,20 +188,3 @@ def sign_in_with(use, check_cancel=lambda: None, download=False):
             if latest == token:
                 raise
             return latest, use(latest)
-
-
-def get_token():
-    """Sign in for main.py --get_token."""
-    def sign_in(download=False):
-        return sign_in_with(lambda token: None, download=download)[0]
-
-    try:
-        try:
-            return sign_in()
-        except ChromeMissing:
-            answer = input("Could not open Chrome. Download a temporary copy (about 220 MB)? [y/N] ")
-            if answer.strip().lower() not in ("y", "yes"):
-                raise
-            return sign_in(download=True)
-    except ValueError as error:
-        raise SystemExit(str(error)) from error
