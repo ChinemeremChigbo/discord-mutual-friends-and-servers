@@ -1,13 +1,7 @@
 import { useMemo, useState } from "react";
-import {
-  ArrowLeft,
-  ArrowRight,
-  GitCompareArrows,
-  Search,
-  X,
-} from "lucide-react";
+import { ArrowLeft, GitCompareArrows, Search, X } from "lucide-react";
 import type { Entity, Network } from "./model";
-import { Avatar, quantity, Row, type View } from "./ui";
+import { about, Avatar, quantity, Row, type View } from "./ui";
 
 function EntityList({
   net,
@@ -24,16 +18,7 @@ function EntityList({
   return (
     <>
       {items.slice(0, limit).map((item) => (
-        <Row
-          key={item.id}
-          item={item}
-          open={open}
-          sub={
-            item.kind === "server"
-              ? quantity(net.size(item), "member")
-              : [...item.servers].map((id) => net.get(id).name).join(", ")
-          }
-        />
+        <Row key={item.id} item={item} open={open} sub={about(net, item)} />
       ))}
       {items.length > limit && (
         <button className="text" onClick={() => setLimit(limit + 50)}>
@@ -54,12 +39,11 @@ type Props = {
   filter: (friendsOnly: boolean) => void;
   close: () => void;
   back?: () => void;
-  forward?: () => void;
 };
 
 /** Details of the selected person or server, or of the two being compared. */
 export default function Sidebar(props: Props) {
-  const { net, v, close, back, forward } = props;
+  const { net, v, close, back } = props;
   const a = net.get(v.id!),
     b = v.other ? net.get(v.other) : undefined;
   return (
@@ -72,14 +56,6 @@ export default function Sidebar(props: Props) {
           onClick={back}
         >
           <ArrowLeft />
-        </button>
-        <button
-          className="icon"
-          aria-label="Forward"
-          disabled={!forward}
-          onClick={forward}
-        >
-          <ArrowRight />
         </button>
         <button className="icon" aria-label="Close details" onClick={close}>
           <X />
@@ -122,7 +98,7 @@ function One({
         </div>
       </div>
       {v.comparing ? (
-        <div className="hint">
+        <div className="note">
           <p>
             Select {person ? "someone" : "another server or person"} in the
             graph to compare with {a.name}.

@@ -112,10 +112,6 @@ export async function remove(id: number) {
   if (api) return api.delete_snapshot(id);
   localStorage.removeItem(prefix + id);
 }
-const themeKey = "mutuals:theme";
-export const savedTheme = () => localStorage.getItem(themeKey);
-export const keepTheme = (theme: "dark" | "light") =>
-  localStorage.setItem(themeKey, theme);
 export async function exportPNG(canvas: HTMLCanvasElement) {
   const src = canvas.toDataURL("image/png");
   if (window.pywebview?.api)

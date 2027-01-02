@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { network, readData } from "./model";
 import { demo } from "./demo";
-import { memberReport, reportServers } from "./reports";
+import { listedServers, memberReport } from "./reports";
 import example from "../examples/network.json";
 
 describe("relationship model", () => {
@@ -15,11 +15,10 @@ describe("relationship model", () => {
         memberships: [...example.memberships, ["102", "10"]],
       }),
     );
-    expect(net.graph.order).toBe(5);
-    expect(net.graph.size).toBe(6);
+    expect(net.nodes.size).toBe(5);
+    expect(net.links.length).toBe(6);
     expect(net.get("p:102").people.size).toBe(2);
     expect(net.overlaps[0].shared).toEqual(["p:102"]);
-    expect(net.overlaps[0].similarity).toBeCloseTo(1 / 3);
   });
   it("does not treat shared membership as friendship", () => {
     const net = network(readData({ ...example, friendships: [] }));
@@ -74,7 +73,7 @@ describe("relationship model", () => {
     );
     expect(net.compare(net.get("s:10"), net.get("p:10")).path).toBeNull();
   });
-  it("restores the viewer and de-duplicates the legacy output", () => {
+  it("restores the viewer and de-duplicates scanned results", () => {
     const a = {
       is_friend: true,
       mutual_servers: ["Two"],
@@ -86,7 +85,6 @@ describe("relationship model", () => {
     expect(net.get("p:name:A").people.size).toBe(2);
     expect(net.get(net.viewer!).people.size).toBe(2);
     expect(net.overlaps[0].shared).toEqual(["p:name:A"]);
-    expect(net.overlaps[0].similarity).toBe(0.5);
   });
   it("rejects invalid input and dangling IDs", () => {
     for (const value of [
@@ -134,7 +132,7 @@ describe("server member reports", () => {
       Music: {},
     };
     const net = network(readData(info));
-    const [games, music] = reportServers(net, false);
+    const [games, music] = listedServers(net);
     expect([games.name, music.name]).toEqual(["Games", "Music"]);
     const names = (items: { name: string }[]) => items.map((i) => i.name);
     const rows = memberReport(net, games).map((row) => [
@@ -160,6 +158,6 @@ describe("server member reports", () => {
     const june = memberReport(net).find((row) => row.person.name === "June")!;
     expect(june.friend).toBe(false);
     expect(june.friends).toEqual([elio.person]);
-    expect(reportServers(network(readData(example)), false)).toEqual([]);
+    expect(listedServers(net)).toBe(net.servers);
   });
 });

@@ -13,18 +13,12 @@ import {
 } from "lucide-react";
 import { network, readData, type Network, type Pictures } from "./model";
 import { demo } from "./demo";
-import { Dialog, errorMessage, quantity, Row, type View } from "./ui";
-import {
-  exportPNG,
-  keepTheme,
-  savedTheme,
-  type CollectionOptions,
-  type Snapshot,
-} from "./storage";
+import { about, Dialog, errorMessage, quantity, Row, type View } from "./ui";
+import { exportPNG, type CollectionOptions, type Snapshot } from "./storage";
 import Collect from "./Collect";
 import Library from "./Library";
 import List from "./List";
-import { reportServers } from "./reports";
+import { listedServers } from "./reports";
 import Sidebar from "./Sidebar";
 import Graph, { around, between } from "./Graph";
 import type { GraphControl } from "./scene";
@@ -38,16 +32,15 @@ export default function App() {
     [sample, setSample] = useState(true),
     [name, setName] = useState("Demo network");
   const [v, setView] = useState<View>(home);
-  const [past, setPast] = useState<View[]>([]),
-    [future, setFuture] = useState<View[]>([]);
+  const [past, setPast] = useState<View[]>([]);
   const [within, setWithin] = useState<string>();
-  const [dark, setDark] = useState(savedTheme() !== "light");
+  const [dark, setDark] = useState(
+    () => !matchMedia("(prefers-color-scheme: light)").matches,
+  );
   /** This computer can't draw the graph, so only the list is offered. */
   const [flat, setFlat] = useState(false);
-  const [offline, setOffline] = useState(false),
-    [hushed, setHushed] = useState(false);
-  const [modal, setModal] = useState<Modal>(),
-    [query, setQuery] = useState("");
+  const [offline, setOffline] = useState(false);
+  const [modal, setModal] = useState<Modal>();
   const [notice, setNotice] = useState<{
     message: string;
     success?: boolean;
@@ -62,26 +55,15 @@ export default function App() {
   const needsSetup = sample && !!collection && !collection.demo;
   const file = useRef<HTMLInputElement>(null);
   const graph = useRef<GraphControl | null>(null);
-  const close = () => {
-    setModal(undefined);
-    setQuery("");
-  };
+  const close = () => setModal(undefined);
   function visit(view: View) {
     setPast((h) => [...h.slice(-49), v]);
-    setFuture([]);
     setView(view);
   }
   function back() {
     if (!past.length) return;
-    setFuture((h) => [v, ...h]);
     setView(past[past.length - 1]);
     setPast(past.slice(0, -1));
-  }
-  function forward() {
-    if (!future.length) return;
-    setPast((h) => [...h, v]);
-    setView(future[0]);
-    setFuture(future.slice(1));
   }
   function open(id: string) {
     if (v.comparing && v.id && v.id !== id)
@@ -105,10 +87,8 @@ export default function App() {
     setSample(isSample);
     setWithin(undefined);
     setOffline(false);
-    setHushed(false);
     setView(flat ? { tab: "List" } : home);
     setPast([]);
-    setFuture([]);
     setNotice(undefined);
     close();
   }
@@ -186,33 +166,11 @@ export default function App() {
       } else if (e.key === "Home" && v.tab === "Graph") {
         e.preventDefault();
         graph.current?.reset();
-      } else if (e.altKey && e.key === "ArrowLeft") {
-        e.preventDefault();
-        back();
-      } else if (e.altKey && e.key === "ArrowRight") {
-        e.preventDefault();
-        forward();
       }
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
   });
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return [...net.servers, ...net.people]
-      .filter(
-        (i) =>
-          i.id !== net.viewer &&
-          !(v.comparing && i.id === v.id) &&
-          (i.name.toLowerCase().includes(q) ||
-            i.id.slice(2).toLowerCase() === q),
-      )
-      .slice(0, 60);
-  }, [query, net, v.comparing, v.id]);
-  function choose(id: string) {
-    close();
-    open(id);
-  }
   const lit = useMemo(() => {
     if (!v.id) return undefined;
     const item = net.get(v.id);
@@ -221,7 +179,6 @@ export default function App() {
       : around(net, item);
   }, [net, v.id, v.other, v.friendsOnly]);
   const details = v.tab === "Graph" && !!v.id;
-  const servers = useMemo(() => reportServers(net, sample), [net, sample]);
   const serverChoice = net.servers.length > 1 && (
     <select
       aria-label="Server"
@@ -232,7 +189,7 @@ export default function App() {
       }}
     >
       <option value="">All servers</option>
-      {(servers.length ? servers : net.servers).map((s) => (
+      {listedServers(net).map((s) => (
         <option key={s.id} value={s.id}>
           {s.name}
         </option>
@@ -248,7 +205,7 @@ export default function App() {
   return (
     <div
       className={"app" + (dark ? "" : " light")}
-      data-source={sample ? "demo" : net.data.legacy ? "discord" : "local"}
+      data-source={sample ? "demo" : "results"}
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
@@ -273,7 +230,7 @@ export default function App() {
         <button
           className="source"
           onClick={() => setModal("networks")}
-          title="Open networks and snapshot history"
+          title="Open or save results"
         >
           <span>{name}</span>
           <ChevronDown size={15} />
@@ -309,10 +266,7 @@ export default function App() {
             className="icon"
             aria-label={dark ? "Light theme" : "Dark theme"}
             title={dark ? "Light theme" : "Dark theme"}
-            onClick={() => {
-              setDark(!dark);
-              keepTheme(dark ? "light" : "dark");
-            }}
+            onClick={() => setDark(!dark)}
           >
             {dark ? <Sun /> : <Moon />}
           </button>
@@ -363,13 +317,13 @@ export default function App() {
             }}
           />
         )}
-        {offline && !hushed && (
+        {offline && (
           <div className={"banner" + (details ? " beside" : "")} role="status">
             Profile pictures couldn’t load. Check your connection.
             <button
               className="icon"
               aria-label="Dismiss"
-              onClick={() => setHushed(true)}
+              onClick={() => setOffline(false)}
             >
               <X />
             </button>
@@ -387,7 +341,6 @@ export default function App() {
             filter={(friendsOnly) => setView({ ...v, friendsOnly })}
             close={unselect}
             back={past.length ? back : undefined}
-            forward={future.length ? forward : undefined}
           />
         )}
         <div className="stage-foot">
@@ -485,34 +438,15 @@ export default function App() {
         </div>
       )}
       {modal === "search" && (
-        <Dialog title={v.comparing ? "Compare with" : "Search"} close={close}>
-          <input
-            autoFocus
-            placeholder="Find a person or server…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && results[0]) choose(results[0].id);
-            }}
-          />
-          <div className="results">
-            {results.map((item) => (
-              <Row
-                key={item.id}
-                item={item}
-                open={choose}
-                sub={
-                  item.kind === "server"
-                    ? quantity(net.size(item), "member")
-                    : [...item.servers]
-                        .map((id) => net.get(id).name)
-                        .join(", ") || undefined
-                }
-              />
-            ))}
-            {!results.length && <p>No matching people or servers.</p>}
-          </div>
-        </Dialog>
+        <Finder
+          net={net}
+          comparing={v.comparing ? v.id : undefined}
+          close={close}
+          open={(id) => {
+            close();
+            open(id);
+          }}
+        />
       )}
       {collection && (modal === "collect" || (needsSetup && !modal)) && (
         <Collect
@@ -582,5 +516,48 @@ export default function App() {
         </Dialog>
       )}
     </div>
+  );
+}
+
+function Finder({
+  net,
+  comparing,
+  close,
+  open,
+}: {
+  net: Network;
+  /** Someone to leave out, as they're being compared with whoever is found. */
+  comparing?: string;
+  close: () => void;
+  open: (id: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const text = query.trim().toLowerCase();
+  const found = [...net.servers, ...net.people]
+    .filter(
+      ({ id, name }) =>
+        id !== net.viewer &&
+        id !== comparing &&
+        name.toLowerCase().includes(text),
+    )
+    .slice(0, 60);
+  return (
+    <Dialog title={comparing ? "Compare with" : "Search"} close={close}>
+      <input
+        autoFocus
+        placeholder="Find a person or server…"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && found[0]) open(found[0].id);
+        }}
+      />
+      <div className="results">
+        {found.map((item) => (
+          <Row key={item.id} item={item} open={open} sub={about(net, item)} />
+        ))}
+        {!found.length && <p>No matching people or servers.</p>}
+      </div>
+    </Dialog>
   );
 }

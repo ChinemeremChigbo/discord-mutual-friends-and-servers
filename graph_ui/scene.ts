@@ -237,18 +237,12 @@ export class Scene implements GraphControl {
             : 7.5 + Math.min(7, Math.sqrt(links) * 1.5),
       });
     }
-    net.graph.forEachEdge((_, __, a, b) => {
-      const i = this.index.get(a),
-        j = this.index.get(b);
-      if (i === undefined || j === undefined) return;
-      this.links.push({
-        a: i,
-        b: j,
-        friends:
-          this.nodes[i].item.kind === "person" &&
-          this.nodes[j].item.kind === "person",
-      });
-    });
+    for (const [one, other] of net.links) {
+      const a = this.index.get(one.id),
+        b = this.index.get(other.id);
+      if (a !== undefined && b !== undefined)
+        this.links.push({ a, b, friends: one.kind === other.kind });
+    }
     const count = this.nodes.length;
     this.from = new Float32Array(count * 3);
     this.to = new Float32Array(count * 3);

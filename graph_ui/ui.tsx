@@ -1,6 +1,6 @@
 import { ChevronRight, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { Entity } from "./model";
+import type { Entity, Network } from "./model";
 import { initial, pictureUrl } from "./pictures";
 
 export type View = {
@@ -35,6 +35,11 @@ export function Avatar({ item, size = 36 }: { item: Entity; size?: number }) {
     </span>
   );
 }
+/** A server's size, or the servers a person is in. */
+export const about = (net: Network, item: Entity) =>
+  item.kind === "server"
+    ? quantity(net.size(item), "member")
+    : [...item.servers].map((id) => net.get(id).name).join(", ");
 export function Row({
   item,
   sub,

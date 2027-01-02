@@ -22,7 +22,7 @@ import {
 function difference(before: Network, after: Network) {
   const membership = (n: Network) =>
     n.servers.reduce((sum, s) => sum + s.people.size, 0);
-  const edges = (n: Network) => n.graph.size - membership(n);
+  const friendships = (n: Network) => n.links.length - membership(n);
   const diff = (a: number, b: number) => (b > a ? "+" : "") + (b - a);
   const newNodes = [...after.nodes.values()].filter(
     (e) => !before.nodes.has(e.id),
@@ -30,13 +30,13 @@ function difference(before: Network, after: Network) {
   const lost = [...before.nodes.values()].filter((e) => !after.nodes.has(e.id));
   return (
     <>
-      <p>Changes from the saved snapshot to the open network</p>
+      <p>What changed since this copy</p>
       <div className="deltas">
         {[
           ["People", before.people.length, after.people.length],
           ["Servers", before.servers.length, after.servers.length],
           ["Memberships", membership(before), membership(after)],
-          ["Friendships", edges(before), edges(after)],
+          ["Friendships", friendships(before), friendships(after)],
         ].map(([label, a, b]) => (
           <div key={label}>
             <small>{label}</small>
@@ -65,8 +65,8 @@ function difference(before: Network, after: Network) {
         </p>
       )}
       <small>
-        Compare files from the same source. Changes in coverage or legacy names
-        can affect these counts.
+        Compare scans of the same servers, as scanning more or fewer also
+        changes these counts.
       </small>
     </>
   );
@@ -148,6 +148,7 @@ export default function Library({
             {quantity(net.servers.length, "server")} · Saved only on this device
           </p>
           <form
+            className="snapshot-tools"
             onSubmit={(e) => {
               e.preventDefault();
               void run(async () => {
@@ -158,7 +159,7 @@ export default function Library({
             }}
           >
             <input
-              aria-label="Snapshot name"
+              aria-label="Name"
               value={name}
               maxLength={160}
               onChange={(e) => {
@@ -175,11 +176,11 @@ export default function Library({
       )}
       <section>
         <h3>
-          Snapshot history <em>{rows.length}</em>
+          Saved copies <em>{rows.length}</em>
         </h3>
         {!rows.length && (
           <p className="muted">
-            No saved snapshots yet.
+            No saved copies yet.
             {!setup && " Imports stay in memory until you save them."}
           </p>
         )}
@@ -247,7 +248,7 @@ export default function Library({
               </div>
             )}
             {comparison?.id === r.id && (
-              <div className="changes">
+              <div className="note changes">
                 {difference(comparison.before, net)}
               </div>
             )}

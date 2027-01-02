@@ -72,7 +72,7 @@ export default function List(props: Props) {
       ) : (
         <Overlaps net={net} pair={pair} />
       )}
-      {net.data.legacy && (
+      {net.data.serverInfo && (
         <p className="muted">
           Results use saved names, so some memberships may be missing.
         </p>
@@ -160,13 +160,7 @@ function People({
           {found.slice(0, limit).map((row) => (
             <tr key={row.person.id} onClick={() => open(row.person.id)}>
               <td>
-                <button
-                  className="who"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    open(row.person.id);
-                  }}
-                >
+                <button className="who">
                   <Avatar item={row.person} size={30} />
                   <span>{row.person.name}</span>
                   {row.friend && (
@@ -203,23 +197,8 @@ function Overlaps({
   net: Network;
   pair: (a: string, b: string) => void;
 }) {
-  const [sort, setSort] = useState<"shared" | "similarity">("shared"),
-    [limit, setLimit] = useState(100);
-  const rows = useMemo(
-    () =>
-      sort === "similarity"
-        ? [...net.overlaps].sort((a, b) => b.similarity - a.similarity)
-        : net.overlaps,
-    [net, sort],
-  );
-  const column = (key: typeof sort, title: string) => (
-    <th aria-sort={sort === key ? "descending" : undefined}>
-      <button onClick={() => setSort(key)}>
-        {title}
-        {sort === key && <ArrowDown size={13} />}
-      </button>
-    </th>
-  );
+  const [limit, setLimit] = useState(100);
+  const rows = net.overlaps;
   return (
     <>
       <p className="muted">
@@ -229,21 +208,14 @@ function Overlaps({
         <thead>
           <tr>
             <th>Servers</th>
-            {column("shared", "Shared members")}
-            {column("similarity", "Of everyone in both")}
+            <th>Shared members</th>
           </tr>
         </thead>
         <tbody>
-          {rows.slice(0, limit).map(({ a, b, shared, similarity }) => (
+          {rows.slice(0, limit).map(({ a, b, shared }) => (
             <tr key={a.id + "|" + b.id} onClick={() => pair(a.id, b.id)}>
               <td>
-                <button
-                  className="who"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    pair(a.id, b.id);
-                  }}
-                >
+                <button className="who">
                   <span className="stack">
                     <Avatar item={a} size={30} />
                     <Avatar item={b} size={30} />
@@ -256,7 +228,6 @@ function Overlaps({
               <td>
                 <Shared items={shared.map(net.get)} />
               </td>
-              <td>{Math.round(similarity * 100)}%</td>
             </tr>
           ))}
         </tbody>

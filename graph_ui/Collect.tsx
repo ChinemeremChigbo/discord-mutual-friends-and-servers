@@ -20,7 +20,6 @@ import {
   timeLeft,
 } from "./estimate";
 import tokenPicture from "./token.png";
-import "./collect.css";
 
 type Complete = Extract<CollectionStatus, { state: "complete" }>;
 const steps = ["Connect", "Servers"];
@@ -360,7 +359,7 @@ export default function Collect({
                     delete it after you sign in.
                   </p>
                 )}
-                <p className="collect-note">
+                <p className="note">
                   Discord doesn’t allow automated user accounts and may suspend
                   yours. Your {signingIn ? "sign-in" : "token"} stays in memory
                   until you quit Mutuals, and is sent only to Discord.
@@ -427,7 +426,7 @@ export default function Collect({
                 </div>
                 <div aria-live="polite">
                   {(limited || scan.seconds > LONG) && (
-                    <p className="collect-note scan-note">
+                    <p className="note scan-note">
                       {limited
                         ? `Limited to ${quantity(limit!, "member")} per server. Takes about ${duration(scan.seconds)}.`
                         : `This takes about ${duration(scan.seconds)}.`}

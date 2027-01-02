@@ -47,8 +47,6 @@ test("select, compare, follow a path and go back", async ({ page }) => {
 
   await page.keyboard.press("Escape");
   await expect(panel).toContainText("to compare with Maya");
-  await panel.getByRole("button", { name: "Forward" }).click();
-  await expect(panel.locator("h1")).toHaveText("Maya and Tess");
   await panel.getByRole("button", { name: "Close details" }).click();
   await expect(panel).toHaveCount(0);
 });
@@ -143,7 +141,7 @@ test("import, save and restore a local snapshot, then delete it", async ({
   await expect(page.locator(".snapshot")).toHaveCount(0);
 });
 
-test("zoom, save a picture and keep the chosen theme", async ({ page }) => {
+test("zoom, save a picture and change the theme", async ({ page }) => {
   await page.setViewportSize({ width: 860, height: 600 });
   await page.getByLabel("Zoom in").click();
   await page.getByLabel("Zoom out").click();
@@ -152,10 +150,13 @@ test("zoom, save a picture and keep the chosen theme", async ({ page }) => {
   await page.getByLabel("Save picture").click();
   expect((await download).suggestedFilename()).toBe("Mutuals.png");
   expect(await fits(page)).toBe(true);
-  await page.getByLabel("Light theme").click();
+  // It starts like the rest of the computer.
   await expect(page.locator(".app")).toHaveClass(/light/);
+  await page.getByLabel("Dark theme").click();
+  await expect(page.locator(".app")).not.toHaveClass(/light/);
+  await page.emulateMedia({ colorScheme: "dark" });
   await page.reload();
-  await expect(page.getByLabel("Dark theme")).toBeVisible();
+  await expect(page.getByLabel("Light theme")).toBeVisible();
 });
 
 test("open the list when 3D graphics aren't available", async ({ page }) => {

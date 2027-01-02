@@ -1,9 +1,10 @@
 import { common, type Entity, type Network } from "./model";
 
-export function reportServers(net: Network, sample: boolean) {
-  const raw = net.data.serverInfo;
-  if (raw) return Object.keys(raw).map((name) => net.get("s:" + name));
-  return net.viewer || sample ? net.servers : [];
+/** The servers you can list: those a scan read, or else every one. */
+export function listedServers({ data, servers, get }: Network) {
+  return data.serverInfo
+    ? Object.keys(data.serverInfo).map((name) => get("s:" + name))
+    : servers;
 }
 
 export type Member = {
@@ -15,7 +16,9 @@ export type Member = {
 
 /** What you share with each person in one server, or in every server. */
 export function memberReport(net: Network, server?: Entity): Member[] {
-  const raw = server && net.data.serverInfo?.[server.name];
+  const info = net.data.serverInfo;
+  const raw =
+    server && info && Object.hasOwn(info, server.name) && info[server.name];
   // Use the recorded rows for one server, as the graph also holds inferred members.
   if (raw)
     return Object.entries(raw).map(([name, details]) => ({

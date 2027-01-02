@@ -1,5 +1,3 @@
-import { UndirectedGraph } from "graphology";
-import { bidirectional } from "graphology-shortest-path/unweighted";
 import { isPicture } from "./pictures";
 
 /** `picture` is Discord's code for a profile picture or server icon. */
@@ -28,7 +26,7 @@ export interface Dataset {
   memberships: Pair[];
   friendships: Pair[];
   viewerId?: string;
-  legacy?: boolean;
+  /** The scan these came from, if they came from one. */
   serverInfo?: ServerInfo;
   pictures?: Pictures;
 }
@@ -41,7 +39,6 @@ export type Overlap = {
   a: Entity;
   b: Entity;
   shared: string[];
-  similarity: number;
 };
 
 function check(condition: unknown, message: string): asserts condition {
@@ -81,8 +78,8 @@ function pairs(values: unknown, key: string): Pair[] {
   });
 }
 
-// Old exports use names as identity. Separate namespaces avoid mistaking a server for a person.
-function legacyData(
+/** Results use names as identity. Separate namespaces avoid mistaking a server for a person. */
+function fromResults(
   raw: Record<string, unknown>,
   pictures?: Pictures,
 ): Dataset {
@@ -97,8 +94,6 @@ function legacyData(
   const memberships: Pair[] = [],
     friendships: Pair[] = [];
   const viewer = "self";
-  // Report only recorded rows, keeping inferred memberships in the graph.
-  const serverInfo: ServerInfo = Object.create(null);
   const person = (name: string) => {
     users.add(name);
     return "name:" + name;
@@ -109,7 +104,6 @@ function legacyData(
       "Open server_info.json or a Mutuals network file.",
     );
     guilds.add(server);
-    serverInfo[server] = Object.create(null);
     for (const [name, details] of Object.entries(members)) {
       check(
         label(name) &&
@@ -119,7 +113,7 @@ function legacyData(
           Array.isArray(details.mutual_friends),
         "Invalid member in " +
           server +
-          ". Choose server_info.json, not a summary file.",
+          ". Choose server_info.json, not another file beside it.",
       );
       const id = person(name);
       memberships.push([id, server]);
@@ -135,11 +129,6 @@ function legacyData(
         friendships.push([viewer, fid]);
         if (fid !== id) friendships.push([id, fid]);
       }
-      serverInfo[server][name] = {
-        is_friend: details.is_friend,
-        mutual_friends: details.mutual_friends,
-        mutual_servers: details.mutual_servers,
-      };
     }
   }
   check(guilds.size, "This file contains no servers.");
@@ -147,8 +136,8 @@ function legacyData(
   return {
     version: 1,
     viewerId: viewer,
-    legacy: true,
-    serverInfo,
+    // Just checked, above.
+    serverInfo: raw as ServerInfo,
     pictures,
     people: [
       { id: viewer, name: "You" },
@@ -171,7 +160,7 @@ function legacyData(
 
 export function readData(input: unknown, pictures?: Pictures): Dataset {
   check(object(input), "Choose a JSON object containing a network.");
-  if (typeof input.version !== "number") return legacyData(input, pictures);
+  if (typeof input.version !== "number") return fromResults(input, pictures);
   check(
     input.version === 1,
     "Unsupported file version. Expected Mutuals version 1.",
@@ -187,7 +176,6 @@ export function readData(input: unknown, pictures?: Pictures): Dataset {
     memberships: pairs(input.memberships, "memberships"),
     friendships: pairs(input.friendships, "friendships"),
     viewerId: input.viewerId,
-    legacy: input.legacy === true,
   };
 }
 
@@ -198,8 +186,8 @@ export function common(a: Set<string>, b: Set<string>): string[] {
 
 export function network(data: Dataset) {
   check(data.people.length + data.servers.length > 0, "This network is empty.");
-  const graph = new UndirectedGraph({ allowSelfLoops: false });
   const nodes = new Map<string, Entity>();
+  const links: [Entity, Entity][] = [];
   function group(values: Entry[], kind: Entity["kind"]) {
     return values.map(({ id, name, picture }) => {
       const node: Entity = {
@@ -210,7 +198,6 @@ export function network(data: Dataset) {
         people: new Set(),
         servers: new Set(),
       };
-      graph.addNode(node.id);
       nodes.set(node.id, node);
       return node;
     });
@@ -226,8 +213,8 @@ export function network(data: Dataset) {
   };
   function connect(a: Entity, b: Entity) {
     check(a !== b, "A person cannot be their own friend.");
-    if (graph.hasEdge(a.id, b.id)) return;
-    graph.addEdge(a.id, b.id);
+    if (b.people.has(a.id)) return;
+    links.push([a, b]);
     a[b.kind === "person" ? "people" : "servers"].add(b.id);
     b.people.add(a.id);
   }
@@ -258,42 +245,29 @@ export function network(data: Dataset) {
   const size = (s: Entity) =>
     s.people.size - Number(!!viewer && s.people.has(viewer));
   for (const [id, row] of counts)
-    for (const [other, shared] of row) {
-      const a = get(id),
-        b = get(other);
-      overlaps.push({
-        a,
-        b,
-        shared,
-        similarity: shared.length / (size(a) + size(b) - shared.length),
-      });
-    }
-  overlaps.sort(
-    (a, b) => b.shared.length - a.shared.length || b.similarity - a.similarity,
-  );
-  let friendshipGraph: UndirectedGraph | undefined;
-  let others: UndirectedGraph | undefined;
+    for (const [other, shared] of row)
+      overlaps.push({ a: get(id), b: get(other), shared });
+  overlaps.sort((a, b) => b.shared.length - a.shared.length);
+  /** The shortest way from one to the other, or null. It spreads out from `a` until it meets `b`. */
   function path(a: Entity, b: Entity, friendsOnly = false) {
-    // You connect to everyone, so a path through you would say nothing.
     const mine = a.id === viewer || b.id === viewer;
-    if (!friendsOnly) {
-      if (!viewer || mine) return bidirectional(graph, a.id, b.id);
-      if (!others) {
-        others = graph.copy() as UndirectedGraph;
-        others.dropNode(viewer);
-      }
-      return bidirectional(others, a.id, b.id);
+    if (friendsOnly && (mine || a.kind === "server" || b.kind === "server"))
+      return null;
+    if (a === b) return [a.id];
+    const from = new Map([[a.id, ""]]);
+    // You connect to everyone, so a path through you would say nothing.
+    if (viewer && !mine) from.set(viewer, "");
+    for (const id of from.keys()) {
+      if (id === viewer && !mine) continue;
+      const { people, servers } = get(id);
+      for (const next of friendsOnly ? people : [...people, ...servers])
+        if (!from.has(next)) from.set(next, id);
+      if (!from.has(b.id)) continue;
+      const steps = [b.id];
+      while (steps[0] !== a.id) steps.unshift(from.get(steps[0])!);
+      return steps;
     }
-    if (a.kind !== "person" || b.kind !== "person") return null;
-    if (!friendshipGraph) {
-      friendshipGraph = new UndirectedGraph();
-      for (const p of people) friendshipGraph.addNode(p.id);
-      for (const p of people)
-        for (const friend of p.people)
-          if (p.id < friend && p.id !== viewer && friend !== viewer)
-            friendshipGraph.addEdge(p.id, friend);
-    }
-    return bidirectional(friendshipGraph, a.id, b.id);
+    return null;
   }
   function compare(a: Entity, b: Entity, friendsOnly = false) {
     const shared = common(a.people, b.people).filter((id) => id !== viewer);
@@ -307,7 +281,7 @@ export function network(data: Dataset) {
   }
   return {
     data,
-    graph,
+    links,
     nodes,
     people,
     servers,
