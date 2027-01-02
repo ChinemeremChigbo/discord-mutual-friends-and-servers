@@ -21,7 +21,7 @@ import List from "./List";
 import { listedServers } from "./reports";
 import Sidebar from "./Sidebar";
 import Graph, { around, between } from "./Graph";
-import type { GraphControl } from "./scene";
+import type { Scene } from "./scene";
 
 const initial = network(demo());
 const home: View = { tab: "Graph" };
@@ -54,7 +54,7 @@ export default function App() {
   // Without results the made-up network is only a backdrop, and setup stays open over it.
   const needsSetup = sample && !!collection && !collection.demo;
   const file = useRef<HTMLInputElement>(null);
-  const graph = useRef<GraphControl | null>(null);
+  const graph = useRef<Scene | null>(null);
   const close = () => setModal(undefined);
   function visit(view: View) {
     setPast((h) => [...h.slice(-49), v]);
@@ -305,7 +305,7 @@ export default function App() {
             inset={details ? 372 : 0}
             paused={v.tab !== "Graph"}
             select={(id) => (id ? open(id) : unselect())}
-            control={graph}
+            scene={graph}
             noPictures={() => setOffline(true)}
             failed={() => {
               setFlat(true);

@@ -58,19 +58,30 @@ test("select someone in the graph, and show one server", async ({ page }) => {
   const box = (await canvas.boundingBox())!;
   const pointing = () =>
     canvas.evaluate((element) => element.style.cursor === "pointer");
-  let found = false;
-  for (let y = 0.3; y < 0.8 && !found; y += 0.02)
-    for (let x = 0.3; x < 0.7 && !found; x += 0.02) {
+  let clicked = 0;
+  // Wherever the pointer says there is someone, a click must select them.
+  for (let y = 0.3; y < 0.7; y += 0.08)
+    for (let x = 0.3; x < 0.7; x += 0.04) {
       await page.mouse.move(box.x + box.width * x, box.y + box.height * y);
-      found = await pointing();
+      if (!(await pointing())) continue;
+      await page.mouse.down();
+      await page.mouse.up();
+      await expect(panel.locator("h1")).not.toBeEmpty({ timeout: 1000 });
+      await page.getByLabel("Close details").click();
+      clicked++;
+      // Let it draw the whole graph again before pointing at the next place.
+      await page.evaluate(
+        () =>
+          new Promise((done) =>
+            requestAnimationFrame(() => requestAnimationFrame(done)),
+          ),
+      );
     }
-  expect(found).toBe(true);
-  await page.mouse.down();
-  await page.mouse.up();
-  await expect(panel.locator("h1")).not.toBeEmpty();
+  expect(clicked).toBeGreaterThan(5);
   await expect(page.locator(".stage-foot")).toContainText(
     "52 people in 6 servers",
   );
+  await find(page, "Maya");
   await page.getByLabel("Server", { exact: true }).selectOption("Photo Club");
   await expect(panel).toHaveCount(0);
   await expect(page.locator(".stage-foot")).toContainText("17 people");

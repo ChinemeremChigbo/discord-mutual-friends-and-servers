@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { Entity, Network } from "./model";
-import { Scene, type GraphControl, type Lit } from "./scene";
+import { Scene, type Lit } from "./scene";
 
 type Props = {
   net: Network;
@@ -13,7 +13,8 @@ type Props = {
   inset: number;
   paused: boolean;
   select: (id?: string) => void;
-  control: React.RefObject<GraphControl | null>;
+  /** The graph once it's drawn, to zoom it or take its picture. */
+  scene: React.RefObject<Scene | null>;
   failed: () => void;
   /** No profile picture could load. */
   noPictures: () => void;
@@ -21,9 +22,8 @@ type Props = {
 
 /** The 3D graph. Everything that moves lives in Scene, outside React. */
 export default function Graph(props: Props) {
-  const { net, dark, lit, within, inset, paused, control } = props;
+  const { net, dark, lit, within, inset, paused, scene } = props;
   const holder = useRef<HTMLDivElement>(null);
-  const scene = useRef<Scene | null>(null);
   const latest = useRef(props);
   latest.current = props;
   useEffect(() => {
@@ -41,7 +41,7 @@ export default function Graph(props: Props) {
       latest.current.failed();
       return;
     }
-    scene.current = control.current = made;
+    scene.current = made;
     const worker = new Worker(
       new URL("./analysis.worker.ts", import.meta.url),
       { type: "module" },
@@ -52,9 +52,9 @@ export default function Graph(props: Props) {
     return () => {
       worker.terminate();
       made.dispose();
-      scene.current = control.current = null;
+      scene.current = null;
     };
-  }, [net, control]);
+  }, [net, scene]);
   useEffect(() => scene.current?.theme(dark), [net, dark]);
   useEffect(() => scene.current?.filter(within), [net, within]);
   useEffect(() => scene.current?.setInset(inset), [net, inset]);

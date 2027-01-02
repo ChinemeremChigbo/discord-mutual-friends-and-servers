@@ -2,18 +2,13 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { LayoutRequest } from "./analysis.worker";
 import type { Entity, Network } from "./model";
-import { initial, pictureUrl } from "./pictures";
+import { LINE, Names, Pictures, TEXT } from "./sheets";
 
 export type Lit = {
   main: string[];
   ids: Set<string>;
   /** A path, in order, drawn with heavier lines. */
   strong: string[];
-};
-export type GraphControl = {
-  zoom: (factor: number) => void;
-  reset: () => void;
-  picture: () => HTMLCanvasElement;
 };
 
 const themes = {
@@ -25,11 +20,11 @@ const themes = {
     blank: "#d3d1cb",
   },
 };
-const ATLAS = 4096;
 const FOV = 42;
-/** Names are drawn this large on their sheet, and scaled down in the graph. */
-const TEXT = 32,
-  LINE = 46;
+/** Half the height you see, for each unit of distance. */
+const SLOPE = Math.tan(((FOV / 2) * Math.PI) / 180);
+/** How long people take to spread out from the middle, in milliseconds. */
+const ARRIVE = 1900;
 /** Big networks skip the slow turn, so they don't keep the computer busy. */
 const LARGE = 3000;
 
@@ -70,7 +65,7 @@ void main() {
   if (tile.z > 0.0) {
     vec2 spot = (tile.xy + (vec2(at.x, -at.y) * 0.5 + 0.5) * tile.zw) / namesSize;
     // White letters with a black edge, which become the theme's own two colours.
-    vec4 text = texture2D(names, vec2(spot.x, 1.0 - spot.y));
+    vec4 text = texture2D(names, spot);
     vec3 ink = mix(back, mark, text.r * (0.92 - far * 0.35));
     gl_FragColor = vec4(ink, text.a * state.y * mix(0.12, 1.0, state.z));
     return;
@@ -84,7 +79,7 @@ void main() {
   float shape = 1.0 - smoothstep(edge - soft, edge, d);
   if (shape < 0.01) discard;
   vec2 uv = (tile.xy + clamp(vec2(at.x, -at.y) * 0.5 + 0.5, 0.02, 0.98)) * cellSize;
-  vec3 color = texture2D(atlas, vec2(uv.x, 1.0 - uv.y)).rgb;
+  vec3 color = texture2D(atlas, uv).rgb;
   // Only people are in colour, so servers never compete with a face.
   float grey = dot(color, vec3(0.3, 0.59, 0.11));
   if (state.x > 0.5) color = mix(mix(vec3(grey), back, 0.15), color, state.x - 1.0);
@@ -158,13 +153,11 @@ function instanced(
 const changed = (geometry: THREE.BufferGeometry, ...names: string[]) => {
   for (const name of names) geometry.getAttribute(name).needsUpdate = true;
 };
-const shorten = (name: string) =>
-  name.length > 26 ? name.slice(0, 25).trim() + "…" : name;
 const ease = (t: number) => 1 - Math.pow(1 - t, 4);
 const still = () =>
   window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export class Scene implements GraphControl {
+export class Scene {
   private nodes: Node[] = [];
   private index = new Map<string, number>();
   private links: { a: number; b: number; friends: boolean }[] = [];
@@ -176,20 +169,16 @@ export class Scene implements GraphControl {
   // Two layers, so faded people never cover the ones brought forward.
   private nodeLayers: ReturnType<typeof instanced>[] = [];
   private lineLayers: ReturnType<typeof instanced>[] = [];
-  private atlas: HTMLCanvasElement;
-  private texture: THREE.CanvasTexture;
-  private cells: number;
-  private names = document.createElement("canvas");
-  private namesTexture: THREE.CanvasTexture;
-  /** Where each name is on its sheet. The least connected of a huge network have none. */
-  private spots = new Map<number, [number, number, number, number]>();
-  private textSize = 1;
+  private pictures: Pictures;
+  private names: Names;
+  private textSize: number;
   private from: Float32Array;
   private to: Float32Array;
   private now: Float32Array;
   private moveStart = 0;
   private moveTime = 0;
-  private placed = false;
+  /** When people started to spread out. */
+  private born?: number;
   private lit?: Lit;
   private hover?: number;
   private within?: Set<string>;
@@ -202,12 +191,10 @@ export class Scene implements GraphControl {
     from: [THREE.Vector3, THREE.Vector3];
     to: [THREE.Vector3, THREE.Vector3];
   };
-  private colors = themes.dark;
   private turning = true;
   private paused = false;
   private frame = 0;
   private alive = true;
-  private timer = 0;
   private press?: { x: number; y: number };
   private watcher: ResizeObserver;
 
@@ -216,7 +203,7 @@ export class Scene implements GraphControl {
     private net: Network,
     private select: (id?: string) => void,
     failed: () => void,
-    private noPictures: () => void,
+    noPictures: () => void,
   ) {
     const viewer = net.viewer ? net.get(net.viewer) : undefined;
     for (const item of [...net.servers, ...net.people]) {
@@ -227,7 +214,6 @@ export class Scene implements GraphControl {
         item.people.size +
         item.servers.size -
         Number(!!viewer && item.people.has(viewer.id));
-      this.index.set(item.id, this.nodes.length);
       this.nodes.push({
         item,
         friend: !!viewer?.people.has(item.id),
@@ -237,6 +223,10 @@ export class Scene implements GraphControl {
             : 7.5 + Math.min(7, Math.sqrt(links) * 1.5),
       });
     }
+    // Servers, then the best connected, as the sheets have no room for everyone in a huge network.
+    const server = ({ item }: Node) => Number(item.kind === "server");
+    this.nodes.sort((a, b) => server(b) - server(a) || b.size - a.size);
+    this.nodes.forEach(({ item }, i) => this.index.set(item.id, i));
     for (const [one, other] of net.links) {
       const a = this.index.get(one.id),
         b = this.index.get(other.id);
@@ -249,41 +239,24 @@ export class Scene implements GraphControl {
     this.now = new Float32Array(count * 3);
     this.glow = new Float32Array(count).fill(1);
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      preserveDrawingBuffer: false,
-    });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.debug.onShaderError = failed;
     // Pictures and colours are already in screen colours.
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     holder.append(this.renderer.domElement);
 
-    // Everyone's picture goes in one sheet, so drawing stays quick.
-    const cell = [256, 128, 64].find((c) => (ATLAS / c) ** 2 > count) ?? 64;
-    const across = Math.min(
-      ATLAS / cell,
-      Math.max(2, Math.ceil(Math.sqrt(count + 1))),
-    );
-    this.cells = across;
-    this.atlas = document.createElement("canvas");
-    this.atlas.width = this.atlas.height = across * cell;
-    this.texture = new THREE.CanvasTexture(this.atlas);
-    this.texture.colorSpace = THREE.NoColorSpace;
-    this.texture.anisotropy = 4;
-
-    this.writeNames();
-    this.namesTexture = new THREE.CanvasTexture(this.names);
-    this.namesTexture.colorSpace = THREE.NoColorSpace;
-    this.namesTexture.anisotropy = 4;
+    const items = this.nodes.map((node) => node.item);
+    this.pictures = new Pictures(items, this.refresh, noPictures);
+    this.names = new Names(items, getComputedStyle(holder).fontFamily);
+    const sizes = this.nodes.map((node) => node.size).sort((a, b) => a - b);
+    this.textSize = (sizes[sizes.length >> 1] ?? 1) * 0.5;
 
     this.uniforms = {
-      atlas: { value: this.texture },
-      names: { value: this.namesTexture },
-      namesSize: {
-        value: new THREE.Vector2(this.names.width, this.names.height),
-      },
-      cellSize: { value: 1 / across },
+      atlas: { value: this.pictures.texture },
+      names: { value: this.names.texture },
+      namesSize: { value: this.names.size },
+      cellSize: { value: 1 / this.pictures.across },
       back: { value: new THREE.Color() },
       mark: { value: new THREE.Color() },
       tint: { value: new THREE.Color() },
@@ -341,12 +314,10 @@ export class Scene implements GraphControl {
     canvas.addEventListener("pointerdown", this.pointerDown);
     canvas.addEventListener("pointerup", this.pointerUp);
     canvas.addEventListener("pointerleave", this.pointerLeave);
-    canvas.addEventListener("wheel", this.touched, { passive: true });
     document.addEventListener("visibilitychange", this.refresh);
     this.watcher = new ResizeObserver(this.resize);
     this.watcher.observe(holder);
     this.resize();
-    this.theme(true);
   }
 
   layout(): LayoutRequest {
@@ -358,12 +329,12 @@ export class Scene implements GraphControl {
 
   /** Move everyone to new places. The first time, they spread out from the middle. */
   place(positions: Float32Array, done: boolean) {
-    const first = !this.placed;
-    this.placed = true;
+    const first = this.born === undefined;
+    this.born ??= performance.now();
     this.from.set(this.now);
     this.to = positions;
     this.moveStart = performance.now();
-    this.moveTime = still() ? 0 : first ? 1900 : 700;
+    this.moveTime = still() ? 0 : first ? ARRIVE : 700;
     if (first || done) this.frameAll(still() ? 0 : first ? 2100 : 900, first);
     // Draw once even in a hidden window, so the window check can rely on it.
     this.draw(this.moveStart);
@@ -372,16 +343,13 @@ export class Scene implements GraphControl {
   }
 
   theme(dark: boolean) {
-    this.colors = dark ? themes.dark : themes.light;
-    const set = (name: string, value: string) =>
-      this.uniforms[name].value.setStyle(value, THREE.LinearSRGBColorSpace);
-    set("back", this.colors.back);
-    set("mark", this.colors.mark);
-    set("tint", this.colors.line);
-    this.renderer.setClearColor(
-      new THREE.Color().setStyle(this.colors.back, THREE.LinearSRGBColorSpace),
-    );
-    this.drawPictures();
+    const colors = dark ? themes.dark : themes.light,
+      { back, mark, tint } = this.uniforms;
+    back.value.setStyle(colors.back, THREE.LinearSRGBColorSpace);
+    mark.value.setStyle(colors.mark, THREE.LinearSRGBColorSpace);
+    tint.value.setStyle(colors.line, THREE.LinearSRGBColorSpace);
+    this.renderer.setClearColor(back.value);
+    this.pictures.paint(colors);
     this.refresh();
   }
 
@@ -389,7 +357,7 @@ export class Scene implements GraphControl {
     const before = this.lit;
     this.lit = lit;
     this.hover = undefined;
-    if (lit && this.placed) this.frameLit();
+    if (lit && this.born) this.frameLit();
     else if (before) this.frameAll(900);
     this.refresh();
   }
@@ -399,7 +367,7 @@ export class Scene implements GraphControl {
     this.within = server
       ? new Set([server, ...this.net.get(server).people])
       : undefined;
-    if (this.placed && !this.lit) this.frameAll(900);
+    if (this.born && !this.lit) this.frameAll(900);
     this.refresh();
   }
 
@@ -428,104 +396,47 @@ export class Scene implements GraphControl {
     else this.frameAll(700);
   }
 
-  /** The view as an image. */
+  /** The view as an image. Use it straight away, as the browser clears it after each frame. */
   picture() {
     this.draw(performance.now());
-    const source = this.renderer.domElement,
-      canvas = document.createElement("canvas");
-    canvas.width = source.width;
-    canvas.height = source.height;
-    canvas.getContext("2d")!.drawImage(source, 0, 0);
-    return canvas;
+    return this.renderer.domElement;
   }
 
   dispose() {
     this.alive = false;
     delete this.holder.dataset.ready;
     cancelAnimationFrame(this.frame);
-    clearTimeout(this.timer);
+    this.pictures.dispose();
     this.watcher.disconnect();
     document.removeEventListener("visibilitychange", this.refresh);
     this.orbit.dispose();
-    for (const { geometry } of [...this.nodeLayers, ...this.lineLayers])
-      geometry.dispose();
-    this.texture.dispose();
-    this.namesTexture.dispose();
     this.renderer.dispose();
-    // Free the 3D context now. Browsers allow only a few at once.
+    // Free the 3D context, and all it holds, now. Browsers allow only a few at once.
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
   }
 
-  // Pictures
-
-  private cellOf(i: number): [number, number] {
-    // Anyone past the end of the sheet shares the last, blank square.
-    const slot = Math.min(i, this.cells * this.cells - 1);
-    return [slot % this.cells, Math.floor(slot / this.cells)];
-  }
-
-  /** Servers, then the best connected, as a huge network has no room for everyone. */
-  private first = (a: number, b: number) => {
-    const server = (i: number) => Number(this.nodes[i].item.kind === "server");
-    return server(b) - server(a) || this.nodes[b].size - this.nodes[a].size;
-  };
-
-  /** Write everyone's name once, packed in rows, so names can be drawn in 3D. */
-  private writeNames() {
-    const { names, nodes } = this,
-      context = names.getContext("2d")!,
-      font = `500 ${TEXT}px ${getComputedStyle(this.holder).fontFamily}`;
-    const order = nodes.map((_, i) => i).sort(this.first);
-    let x = 0,
-      y = 0;
-    names.width = nodes.length > 60 ? ATLAS : ATLAS / 4;
-    context.font = font;
-    for (const i of order) {
-      const width = Math.min(
-        names.width,
-        Math.ceil(context.measureText(shorten(nodes[i].item.name)).width) + 14,
-      );
-      if (x + width > names.width) {
-        x = 0;
-        y += LINE;
-      }
-      if (y + LINE > ATLAS) break;
-      this.spots.set(i, [x, y, width, LINE]);
-      x += width;
-    }
-    names.height = Math.min(ATLAS, y + LINE);
-    // Resizing the sheet cleared its font.
-    context.font = font;
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.lineJoin = "round";
-    context.lineWidth = 9;
-    context.strokeStyle = "#000";
-    context.fillStyle = "#fff";
-    for (const [i, [left, top, width]] of this.spots) {
-      const text = shorten(nodes[i].item.name);
-      context.strokeText(text, left + width / 2, top + LINE / 2, width - 10);
-      context.fillText(text, left + width / 2, top + LINE / 2, width - 10);
-    }
-    const sizes = nodes.map((node) => node.size).sort((a, b) => a - b);
-    this.textSize = (sizes[sizes.length >> 1] ?? 1) * 0.5;
-  }
+  // Sizes
 
   /** Pixels in each unit of the graph, this far away. */
   private pixels(depth: number) {
-    const { clientHeight } = this.holder;
-    return clientHeight / 2 / Math.tan(((FOV / 2) * Math.PI) / 180) / depth;
+    return this.holder.clientHeight / 2 / SLOPE / depth;
+  }
+
+  /** How someone stands out when they are selected or pointed at. Friends always have a ring. */
+  private emphasis(i: number, pointed = i === this.hover) {
+    const { item, size, friend } = this.nodes[i],
+      picked = !!this.lit?.main.includes(item.id),
+      main = picked || pointed;
+    return { main, size: size * (main ? 1.3 : 1), ring: friend || picked };
   }
 
   /** How large someone's name is at this distance, and how far below them. */
-  private nameOf(i: number, depth: number) {
-    const spot = this.spots.get(i);
+  private nameOf(i: number, depth: number, pointed?: boolean) {
+    const spot = this.names.spots[i];
     if (!spot || depth < 1) return undefined;
-    const { item, size, friend } = this.nodes[i],
-      server = item.kind === "server",
-      picked = this.lit?.main.includes(item.id),
-      main = picked || i === this.hover;
+    const { item, size } = this.nodes[i],
+      { main, size: shown, ring } = this.emphasis(i, pointed);
     const scale = this.pixels(depth);
     // Names shrink with distance, but stay readable until their picture is a dot.
     const text = Math.max(
@@ -535,10 +446,10 @@ export class Scene implements GraphControl {
     const radius = size * scale;
     const strength = main
       ? 1
-      : server
+      : item.kind === "server"
         ? 0.75
         : Math.max(0, Math.min(1, (radius - 6) / 4));
-    const edge = size * (main ? 1.3 : 1) * (friend || picked ? 1.17 : 1),
+    const edge = shown * (ring ? 1.17 : 1),
       height = (text * LINE) / TEXT / scale;
     return {
       spot,
@@ -548,86 +459,6 @@ export class Scene implements GraphControl {
       /** In pixels, for pointing at it. */
       box: [(text * spot[2]) / TEXT / 2, text * 0.65, scale],
     };
-  }
-
-  private loaded = new Map<number, HTMLImageElement>();
-  private order?: number[];
-  private slots: number[] = [];
-
-  private paint(i: number) {
-    const size = this.atlas.width / this.cells,
-      [x, y] = this.cellOf(this.slots[i]),
-      context = this.atlas.getContext("2d")!,
-      image = this.loaded.get(i);
-    if (image) {
-      context.drawImage(image, x * size, y * size, size, size);
-      return;
-    }
-    context.fillStyle = this.colors.blank;
-    context.fillRect(x * size, y * size, size, size);
-    if (this.slots[i] >= this.cells * this.cells - 1) return;
-    context.fillStyle = this.colors.mark;
-    context.globalAlpha = 0.85;
-    context.font = `600 ${size * 0.42}px system-ui, sans-serif`;
-    context.textAlign = "center";
-    context.textBaseline = "middle";
-    context.fillText(
-      initial(this.nodes[i].item),
-      (x + 0.5) * size,
-      (y + 0.53) * size,
-    );
-    context.globalAlpha = 1;
-  }
-
-  private drawPictures() {
-    const first = !this.order;
-    if (first) {
-      this.order = this.nodes.map((_, i) => i).sort(this.first);
-      this.order.forEach((i, slot) => (this.slots[i] = slot));
-    }
-    for (const i of this.order!) this.paint(i);
-    this.texture.needsUpdate = true;
-    if (first) this.load();
-  }
-
-  private load() {
-    const size = this.atlas.width / this.cells;
-    const waiting = this.order!.slice(0, this.cells * this.cells - 1)
-      .map((i) => ({ i, url: pictureUrl(this.nodes[i].item, size as 64) }))
-      .filter((x) => x.url)
-      .reverse();
-    let left = waiting.length;
-    const finished = () => {
-      // One picture can be missing because someone changed theirs. All of them means no connection.
-      if (!--left && !this.loaded.size && this.alive) this.noPictures();
-    };
-    const next = () => {
-      const job = waiting.pop();
-      if (!job || !this.alive) return;
-      const image = new Image();
-      image.crossOrigin = "anonymous";
-      image.referrerPolicy = "no-referrer";
-      image.onload = () => {
-        if (!this.alive) return;
-        this.loaded.set(job.i, image);
-        this.paint(job.i);
-        // Sending the sheet to the graphics card is slow, so gather a few first.
-        this.timer ||= window.setTimeout(() => {
-          this.timer = 0;
-          this.texture.needsUpdate = true;
-          this.refresh();
-        }, 120);
-        finished();
-        next();
-      };
-      // The initial stays.
-      image.onerror = () => {
-        finished();
-        next();
-      };
-      image.src = job.url!;
-    };
-    for (let i = 0; i < 8; i++) next();
   }
 
   // Camera
@@ -680,9 +511,7 @@ export class Scene implements GraphControl {
     else middle.copy(point(center));
     const width = Math.max(200, this.holder.clientWidth - this.inset),
       height = Math.max(200, this.holder.clientHeight - 90);
-    const tall =
-        Math.tan(((FOV / 2) * Math.PI) / 180) *
-        (height / this.holder.clientHeight),
+    const tall = SLOPE * (height / this.holder.clientHeight),
       wide = tall * (width / height);
     // Skip the few furthest out, which would push the camera away from everyone else.
     const fit = () => {
@@ -775,7 +604,7 @@ export class Scene implements GraphControl {
       if (!spot) continue;
       const reach = Math.max(7, spot.radius);
       if (Math.hypot(spot.x - x, spot.y - y) > reach) {
-        const name = this.nameOf(i, spot.depth);
+        const name = this.nameOf(i, spot.depth, false);
         if (!name || name.strength < 0.5) continue;
         const [wide, tall, scale] = name.box;
         if (Math.abs(spot.x - x) > wide) continue;
@@ -872,21 +701,28 @@ export class Scene implements GraphControl {
       this.aim();
       moving = true;
     }
-    this.draw(time);
-    if (moving || this.orbit.autoRotate || this.settling) this.refresh();
+    if (this.draw(time) || moving || this.orbit.autoRotate) this.refresh();
   };
-  private settling = false;
 
+  /** Returns whether anything is still on its way somewhere. */
   private draw(time: number) {
     const { nodes, now, from, to, glow } = this;
-    this.settling = false;
     const t = this.moveTime
       ? Math.min(1, Math.max(0, (time - this.moveStart) / this.moveTime))
       : 1;
     const k = ease(t);
     for (let i = 0; i < now.length; i++)
       now[i] = from[i] + (to[i] - from[i]) * k;
-    if (t < 1) this.settling = true;
+    // Everyone grows as they spread out, and names arrive once they mostly have.
+    const age =
+      this.born === undefined
+        ? 0
+        : still()
+          ? 1
+          : Math.max(0, Math.min(1, (time - this.born) / ARRIVE));
+    const grow = Math.min(1, ease(age) * 1.15),
+      arrived = Math.max(0, Math.min(1, (age - 0.4) / 0.3));
+    let moving = t < 1 || (age > 0 && age < 1);
 
     const hovered =
       this.hover !== undefined ? nodes[this.hover].item : undefined;
@@ -908,7 +744,7 @@ export class Scene implements GraphControl {
       if (Math.abs(gap) < 0.01) glow[i] = goal;
       else {
         glow[i] += gap * speed;
-        this.settling = true;
+        moving = true;
       }
     }
 
@@ -934,29 +770,25 @@ export class Scene implements GraphControl {
       Math.max(1, closest) + span * 1.1,
     );
 
-    const grow = this.placed ? Math.min(1, k * 1.15) : 0;
     const counts = [0, 0];
-    const first = from[0] === 0 && from[1] === 0;
     const layerOf = (i: number) => (choosing && !forward(i) ? 0 : 1);
     const drawPicture = (i: number) => {
       const { arrays } = this.nodeLayers[layerOf(i)],
         n = counts[layerOf(i)]++,
         node = nodes[i];
-      const main = this.lit?.main.includes(node.item.id) || i === this.hover;
+      const { main, size, ring } = this.emphasis(i);
       arrays.place.set(now.subarray(i * 3, i * 3 + 3), n * 3);
       arrays.look.set(
         [
-          node.size * (main ? 1.3 : 1) * (first ? grow : 1),
+          size * grow,
           node.item.kind === "server" ? (main ? 2 : 1) : 0,
-          Number(node.friend || !!this.lit?.main.includes(node.item.id)),
+          Number(ring),
           glow[i],
         ],
         n * 4,
       );
-      arrays.cell.set([...this.cellOf(this.slots[i]), 0, 0], n * 4);
+      arrays.cell.set([...this.pictures.at(i), 0, 0], n * 4);
     };
-    // Names arrive once people have mostly spread out.
-    const arrived = first ? Math.max(0, Math.min(1, (t - 0.4) / 0.3)) : 1;
     const drawName = (i: number) => {
       const name = this.nameOf(i, depth[i]);
       if (!name || !name.strength || !arrived) return;
@@ -1031,6 +863,7 @@ export class Scene implements GraphControl {
       changed(geometry, "a", "b", "look");
     });
     this.renderer.render(this.scene, this.camera);
+    return moving;
   }
 
   private project(i: number, p: THREE.Vector3) {
@@ -1043,10 +876,8 @@ export class Scene implements GraphControl {
       depth,
       x: ((p.x + 1) / 2) * width,
       y: ((1 - p.y) / 2) * height,
-      radius:
-        ((this.nodes[i].size / depth) * height) /
-        2 /
-        Math.tan(((FOV / 2) * Math.PI) / 180),
+      // Without growing for the pointer, or names would move out from under it.
+      radius: this.emphasis(i, false).size * this.pixels(depth),
     };
   }
 }
