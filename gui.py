@@ -268,7 +268,14 @@ def main(argv=None):
         nonlocal verified, state
         selector = ".app:not([data-source=demo])" if initial else ".app[data-source=demo]"
         target = "dialog .collect" if not (initial or args.demo) else ".graph[data-ready=true] canvas"
+        started = time.monotonic()
         try:
+            # pywebview gives up after 20 seconds, but a busy computer can take longer to start.
+            while not window.events.loaded.wait(1):
+                if time.monotonic() - started > 90:
+                    state = "never loaded"
+                    return
+            print(f"The page loaded after {time.monotonic() - started:.1f} seconds", flush=True)
             for _ in range(300):
                 time.sleep(0.15)
                 if window.evaluate_js(
@@ -276,6 +283,7 @@ def main(argv=None):
                     f" && document.querySelector('{selector} {target}'))"
                 ):
                     verified = True
+                    print(f"The app was ready after {time.monotonic() - started:.1f} seconds", flush=True)
                     return
             state = window.evaluate_js(
                 "JSON.stringify({url: location.href, page: document.readyState, seen: document.visibilityState,"
