@@ -56,7 +56,7 @@ test("select, compare, follow a path and go back", async ({ page }) => {
 
 test("select someone in the graph, and show one server", async ({ page }) => {
   const panel = page.locator("aside");
-  const label = page.locator(".graph [data-id]").first();
+  const label = page.locator(".labels button:not(.off)").first();
   const name = (await label.textContent())!;
   await label.click();
   await expect(panel.locator("h1")).toHaveText(name);

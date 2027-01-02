@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { LayoutRequest } from "./analysis.worker";
 import type { Entity, Network } from "./model";
-import { placeNames } from "./labels";
+import { beside, placeNames } from "./labels";
 import { initial, pictureUrl } from "./pictures";
 
 export type Lit = {
@@ -159,7 +159,12 @@ export class Scene implements GraphControl {
   // Two layers, so faded people never cover the ones brought forward.
   private nodeLayers: ReturnType<typeof instanced>[] = [];
   private lineLayers: ReturnType<typeof instanced>[] = [];
-  private labels: HTMLButtonElement[] = [];
+  private labels = new Map<number, HTMLButtonElement>();
+  /** The side of each name that's showing. */
+  private sides = new Map<number, number>();
+  /** When each name last went, so it doesn't blink as someone passes in front. */
+  private gone = new Map<number, number>();
+  private resting = false;
   private labelBox = document.createElement("div");
   private atlas: HTMLCanvasElement;
   private texture: THREE.CanvasTexture;
@@ -423,8 +428,8 @@ export class Scene implements GraphControl {
     context.textAlign = "center";
     context.textBaseline = "top";
     context.fillStyle = this.colors.mark;
-    for (const label of this.labels) {
-      if (label.hidden) continue;
+    for (const i of this.sides.keys()) {
+      const label = this.labels.get(i)!;
       const style = getComputedStyle(label);
       context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
       context.fillText(
@@ -717,6 +722,7 @@ export class Scene implements GraphControl {
   private pointerUp = (event: PointerEvent) => {
     const { press } = this;
     this.press = undefined;
+    this.refresh();
     if (!press || event.button) return;
     if (Math.hypot(event.clientX - press.x, event.clientY - press.y) > 5)
       return;
@@ -765,7 +771,9 @@ export class Scene implements GraphControl {
     this.frame = 0;
     if (!this.alive || this.paused || document.hidden) return;
     this.stale = false;
-    let moving = this.orbit.update();
+    const eye = this.camera.position.clone();
+    let moving = this.orbit.update(),
+      sliding = false;
     if (this.fly) {
       const t = Math.min(1, (time - this.fly.start) / this.fly.time),
         k = ease(Math.max(0, t));
@@ -784,8 +792,16 @@ export class Scene implements GraphControl {
     if (Math.abs(this.inset - this.shownInset) > 0.5) {
       this.shownInset += (this.inset - this.shownInset) * (still() ? 1 : 0.14);
       this.aim();
-      moving = true;
+      moving = sliding = true;
     }
+    // After a drag it drifts for a while, too slowly to see.
+    const { position } = this.camera;
+    this.resting =
+      !this.fly &&
+      !sliding &&
+      !this.press &&
+      !this.orbit.autoRotate &&
+      eye.distanceTo(position) < position.distanceTo(this.orbit.target) / 2000;
     this.draw(time);
     if (moving || this.orbit.autoRotate || this.stale || this.settling)
       this.refresh();
@@ -972,7 +988,7 @@ export class Scene implements GraphControl {
         : sorted
             .map((i) => ({ i, rank: rank(i) }))
             .filter((x) => x.rank >= 0)
-            .sort((a, b) => b.rank - a.rank)
+            .sort((a, b) => b.rank - a.rank || a.i - b.i)
             .slice(0, 120);
     const { clientWidth: width, clientHeight: height } = this.holder;
     const p = new THREE.Vector3();
@@ -1004,27 +1020,46 @@ export class Scene implements GraphControl {
       .slice(-800)
       .filter(forward)
       .flatMap((i) => spot(i) ?? []);
-    const placed = placeNames(names, pictures, this.sides);
-    const used = placed.length;
-    placed.forEach(({ id: i, x, y, side }, n) => {
-      const { item } = this.nodes[i],
-        text = shorten(item.name),
-        label = (this.labels[n] ??= this.makeLabel());
-      this.sides.set(i, side);
-      label.hidden = false;
-      if (label.textContent !== text) label.textContent = text;
-      label.className =
-        mains.has(item.id) || i === this.hover ? "main" : item.kind;
-      label.dataset.id = item.id;
+    const resting = this.resting && !this.settling,
+      time = performance.now();
+    const placed = placeNames(
+      names.filter(
+        ({ id, main }) =>
+          main || resting || time - (this.gone.get(id) ?? -1e9) > 600,
+      ),
+      pictures,
+      this.sides,
+      resting,
+    );
+    const before = this.sides;
+    this.sides = new Map(placed.map(({ id, side }) => [id, side]));
+    for (const i of before.keys())
+      if (!this.sides.has(i)) this.gone.set(i, time);
+    for (const name of names) {
+      const { id } = name,
+        side = this.sides.get(id);
+      if (side === undefined && !this.labels.has(id)) continue;
+      const { item } = this.nodes[id],
+        label = this.labels.get(id) ?? this.makeLabel(id);
+      // A name that's fading out still follows its picture.
+      const last = side ?? before.get(id) ?? Number(label.dataset.side);
+      const [x, y] = beside(name, last);
+      label.className = name.main ? "main" : item.kind;
+      label.dataset.side = String(last);
       label.dataset.x = String(x);
       label.dataset.y = String(y);
       label.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translateX(-50%)`;
-    });
-    for (let i = used; i < this.labels.length; i++)
-      this.labels[i].hidden = true;
+    }
+    for (const [i, label] of this.labels) {
+      const shows = this.sides.has(i);
+      label.classList.toggle("off", !shows);
+      if (!shows && this.labels.size > 200) {
+        label.remove();
+        this.labels.delete(i);
+      }
+    }
   }
 
-  private sides = new Map<number, number>();
   private widths = new Map<string, number>();
   private ruler = document.createElement("canvas").getContext("2d")!;
   private measure(text: string, size: number, weight: number) {
@@ -1038,14 +1073,18 @@ export class Scene implements GraphControl {
     return width;
   }
 
-  private makeLabel() {
-    const label = document.createElement("button");
+  private makeLabel(i: number) {
+    const { item } = this.nodes[i],
+      label = document.createElement("button");
     label.tabIndex = -1;
-    // Labels are reused for other people, so they never keep the focus.
+    label.textContent = shorten(item.name);
+    label.dataset.id = item.id;
+    // Keeps the focus where it was.
     label.onpointerdown = (e) => e.preventDefault();
     label.onmousedown = (e) => e.preventDefault();
-    label.onclick = () => this.select(label.dataset.id);
+    label.onclick = () => this.select(item.id);
     this.labelBox.append(label);
+    this.labels.set(i, label);
     return label;
   }
 }

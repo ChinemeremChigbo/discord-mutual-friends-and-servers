@@ -8,34 +8,50 @@ export type Name = Spot & {
 export type Placed = { id: number; x: number; y: number; side: number };
 
 /**
- * Put each name below, above, right or left of its picture, without covering
- * another picture or name. The names that matter most come first. A name with
- * no free side is left out.
- * @param last The side each name used before, tried first so names don't jump about.
+ * How far a name that's showing may slip over something before it goes, and the
+ * room it needs to come back while the graph moves. The difference stops flicker.
+ */
+const SLACK = 5,
+  ROOM = 4;
+
+/** The middle and top of a name that's below, above, right or left of its picture. */
+export function beside(name: Name, side: number): [number, number] {
+  const { x, y, width, height } = name,
+    away = name.radius + 4;
+  if (side === 1) return [x, y - away - height];
+  if (side === 2) return [x + away + width / 2, y - height / 2];
+  if (side === 3) return [x - away - width / 2, y - height / 2];
+  return [x, y + away];
+}
+
+/**
+ * Choose which names to show, and where, without covering another picture or
+ * name. The names that matter most come first. A name that's showing keeps its
+ * side for as long as it shows, so names don't jump about as the graph turns.
+ * @param showing The side of each name that's showing now.
+ * @param resting Nothing is moving, so names with no room below may go elsewhere.
  */
 export function placeNames(
   names: Name[],
   pictures: Spot[],
-  last: Map<number, number>,
+  showing: Map<number, number>,
+  resting: boolean,
   limit = 60,
 ): Placed[] {
   const placed: Placed[] = [];
   const taken: [number, number, number, number][] = [];
-  for (const name of names) {
+  const order = (name: Name) => (name.main ? 0 : showing.has(name.id) ? 1 : 2);
+  for (const name of [...names].sort((a, b) => order(a) - order(b))) {
     if (placed.length >= limit) break;
-    const { id, x, y, width, height } = name,
-      away = name.radius + 4;
-    // Each is the middle of the text and its top, which is how it's drawn.
-    const sides = [
-      [x, y + away],
-      [x, y - away - height],
-      [x + away + width / 2, y - height / 2],
-      [x - away - width / 2, y - height / 2],
-    ];
-    const free = ([cx, top]: number[]) => {
-      const left = cx - width / 2,
-        right = cx + width / 2,
-        bottom = top + height;
+    const { id, width, height } = name,
+      current = showing.get(id),
+      slack = current !== undefined ? SLACK : resting ? 0 : -ROOM;
+    const free = (side: number) => {
+      const [x, y] = beside(name, side);
+      const left = x - width / 2 + slack,
+        right = x + width / 2 - slack,
+        top = y + slack,
+        bottom = y + height - slack;
       return (
         !taken.some(
           (b) => b[0] < right && b[2] > left && b[1] < bottom && b[3] > top,
@@ -48,17 +64,16 @@ export function placeNames(
         })
       );
     };
-    const before = last.get(id);
-    const order = [0, 1, 2, 3];
-    if (before) order.sort((a, b) => +(b === before) - +(a === before));
-    let side = order.find((i) => free(sides[i]));
+    const choices =
+      current !== undefined ? [current] : resting ? [0, 1, 2, 3] : [0];
+    let side = choices.find(free);
     if (side === undefined) {
       if (!name.main) continue;
-      side = 0;
+      side = choices[0];
     }
-    const [cx, top] = sides[side];
-    taken.push([cx - width / 2 - 2, top, cx + width / 2 + 2, top + height]);
-    placed.push({ id, x: cx, y: top, side });
+    const [x, y] = beside(name, side);
+    taken.push([x - width / 2 - 2, y, x + width / 2 + 2, y + height]);
+    placed.push({ id, x, y, side });
   }
   return placed;
 }

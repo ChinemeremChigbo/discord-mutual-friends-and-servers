@@ -336,6 +336,19 @@ kbd {
     0 0 3px var(--bg),
     0 0 6px var(--bg);
 }
+.labels button {
+  transition:
+    opacity 0.2s,
+    visibility 0.2s;
+  @starting-style {
+    opacity: 0;
+  }
+}
+.labels .off {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
 .labels .server {
   font-size: 13px;
   font-weight: 600;
