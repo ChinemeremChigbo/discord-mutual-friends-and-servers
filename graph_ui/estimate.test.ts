@@ -11,8 +11,8 @@ import {
 import type { Loading } from "./storage";
 
 const server = (members: number | null) => ({ id: "1", name: "A", members });
-const minutes = (sizes: (number | null)[], limit?: number, sleep = 3) =>
-  estimate(sizes.map(server), sleep, limit).seconds / 60;
+const minutes = (sizes: (number | null)[], limit?: number, each = 3) =>
+  estimate(sizes.map(server), limit, each).seconds / 60;
 
 describe("scan estimate", () => {
   it("adds the delays and the pause after every 100 members", () => {
@@ -26,18 +26,18 @@ describe("scan estimate", () => {
     expect(minutes([1000], undefined, 6)).toBe(145);
   });
   it("applies the limit to each server", () => {
-    expect(estimate([84, 12000].map(server), 3, 100)).toEqual({
+    expect(estimate([84, 12000].map(server), 100, 3)).toEqual({
       members: 184,
       seconds: 852,
       unknown: 0,
     });
   });
   it("counts servers of unknown size only when a limit bounds them", () => {
-    expect(estimate([84, null].map(server), 3)).toMatchObject({
+    expect(estimate([84, null].map(server))).toMatchObject({
       members: 84,
       unknown: 1,
     });
-    expect(estimate([84, null].map(server), 3, 100)).toMatchObject({
+    expect(estimate([84, null].map(server), 100)).toMatchObject({
       members: 184,
       unknown: 0,
     });
@@ -99,7 +99,7 @@ describe("scan progress", () => {
     const total = events.reduce((sum, [seconds]) => sum + seconds, 0);
     for (const [seconds, status] of events)
       for (let age = 0; age < seconds; age += 1) {
-        const left = timeLeft(at({ total: 2, ...status, age }), servers, 3);
+        const left = timeLeft(at({ total: 2, ...status, age }), servers);
         bar = fill(bar, elapsed + age, left);
         bars.push(bar);
         if (status.of) errors.push(Math.abs(left! - (total - elapsed - age)));
@@ -121,7 +121,7 @@ describe("scan progress", () => {
   });
   it("uses the limit, and waits for a size before guessing", () => {
     const left = (sizes: (number | null)[], limit?: number) =>
-      timeLeft(at({}), sizes.map(server), 3, limit);
+      timeLeft(at({}), sizes.map(server), limit);
     expect(left([12000], 100)).toBeLessThan(400);
     expect(left([12000])).toBeGreaterThan(70000);
     expect(left([null])).toBeNull();
@@ -133,7 +133,7 @@ describe("scan progress", () => {
   });
   it("doesn't look busy while Discord is silent", () => {
     const quiet = at({ found: 40, quiet: 25 });
-    expect(timeLeft(quiet, [server(900)], 3)).toBeNull();
+    expect(timeLeft(quiet, [server(900)])).toBeNull();
     expect(fill(0.02, 500, null)).toBe(0.02);
     expect(activity(quiet)).toBe(
       "Waiting for Discord to send the member list…",
@@ -155,8 +155,8 @@ describe("scan progress", () => {
     expect(activity(wait)).toBe(
       "Discord asked us to slow down. Resuming in 2:10",
     );
-    expect(timeLeft(wait, [server(920)], 3)).toBeCloseTo(
-      timeLeft({ ...wait, wait: undefined }, [server(920)], 3)! + 130,
+    expect(timeLeft(wait, [server(920)])).toBeCloseTo(
+      timeLeft({ ...wait, wait: undefined }, [server(920)])! + 130,
     );
     expect(activity(at({ members: 1, of: 3, again: true }))).toBe(
       "Trying 3 members again",

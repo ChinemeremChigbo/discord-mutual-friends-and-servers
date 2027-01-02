@@ -210,9 +210,7 @@ test("setup stays open until there are results to show", async ({ page }) => {
   await expect(page.locator(".source")).toHaveText("Discord output");
 });
 
-test("connect, choose servers and options, recover, scan and save", async ({
-  page,
-}) => {
+test("connect, choose servers, recover, scan and save", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   const connect = dialog.getByRole("button", { name: "Connect", exact: true });
   await expect(dialog).not.toContainText("Bot");
@@ -234,22 +232,19 @@ test("connect, choose servers and options, recover, scan and save", async ({
   await expect(dialog.getByRole("alert")).toContainText("rejected");
   await dialog.getByLabel("Discord token").fill("fake-account");
   await connect.click();
-  await expect(dialog.getByText("Continue")).toBeDisabled();
+  await expect(dialog.getByText("Start scan")).toBeDisabled();
   await dialog.getByLabel("Find a server").fill("music");
   await dialog.getByLabel(/Music/).check();
   await expect(dialog).toContainText("1 server selected");
   await dialog.getByRole("button", { name: "Clear" }).click();
   await dialog.getByRole("button", { name: "Select all" }).click();
   await expect(dialog).toContainText("2 servers selected");
-  await dialog.getByText("Continue").click();
-  await expect(dialog).toContainText("about 21 hours for ~12,000 members");
-  await dialog.getByLabel("Seconds between members").fill("4");
-  await dialog.getByLabel("Members per server").fill("250");
+  await expect(dialog).toContainText("about 21 hours");
+  await expect(dialog).toContainText("longer if Discord slows it down");
   await expect(dialog).toContainText(
-    "about 38 minutes for 334 members, with a 5-minute pause after every 100",
+    "Saves to output, replacing earlier results",
   );
-  await expect(dialog).toContainText("longer if Discord slows the scan");
-  await dialog.getByLabel("Channels (optional)").fill("#general, help");
+  await dialog.getByRole("button", { name: "Limit to 100 members" }).click();
 
   const start = dialog.getByText("Start scan");
   await page.evaluate(() => {
@@ -291,11 +286,7 @@ test("connect, choose servers and options, recover, scan and save", async ({
   await expect(dialog).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).selection)).toEqual({
     servers: ["10", "20"],
-    channels: ["general", "help"],
-    sleep: 4,
-    timeout: 0,
-    maxMembers: 250,
-    save: true,
+    maxMembers: 100,
   });
   await expect(page.getByRole("status")).toContainText("Saved your results");
   await expect(page.locator('.graph[data-ready="true"]')).toBeVisible();
@@ -326,8 +317,6 @@ test("scan again without signing in again", async ({ page }) => {
     }, status);
   await connect(page);
   await dialog.getByLabel(/Games/).check();
-  await dialog.getByText("Continue").click();
-  await expect(other).toHaveCount(0);
   await dialog.getByText("Start scan").click();
   await expect(dialog).toHaveCount(0);
 
@@ -405,6 +394,11 @@ test("show server sizes and offer a limit before a long scan", async ({
     (window as any).servers.push(
       { id: "30", name: "Games", members: null },
       { id: "40", name: "Solo", members: 1 },
+      ...[50, 60, 70, 80].map((id) => ({
+        id: String(id),
+        name: "Club " + id,
+        members: 9,
+      })),
     );
   });
   await connect(page);
@@ -422,7 +416,8 @@ test("show server sizes and offer a limit before a long scan", async ({
   await row("20").getByRole("checkbox").check();
   await expect(dialog).toContainText("This takes about 21 hours.");
   // The buttons stay on screen in the smallest window.
-  await expect(dialog.getByText("Continue")).toBeInViewport({ ratio: 1 });
+  for (const name of ["Start scan", "Use another account"])
+    await expect(dialog.getByText(name)).toBeInViewport({ ratio: 1 });
   await row("30").getByRole("checkbox").check();
   await expect(dialog).toContainText("at least ~12,000 members");
   await row("30").getByRole("checkbox").uncheck();
@@ -437,9 +432,6 @@ test("show server sizes and offer a limit before a long scan", async ({
   await expect(dialog).not.toContainText("takes about");
   await row("20").getByRole("checkbox").check();
   await dialog.getByRole("button", { name: "Limit to 100 members" }).click();
-  await dialog.getByText("Continue").click();
-  await expect(dialog.getByLabel("Members per server")).toHaveValue("100");
-  await expect(dialog).toContainText("about 15 minutes for 184 members, with");
   await dialog.getByText("Start scan").click();
   await expect(dialog).toHaveCount(0);
   expect(await page.evaluate(() => (window as any).selection.maxMembers)).toBe(
@@ -462,7 +454,6 @@ test("show progress while scanning a single server", async ({ page }) => {
     }, details);
   await connect(page);
   await dialog.getByLabel(/Games/).check();
-  await dialog.getByText("Continue").click();
   await show({});
   await dialog.getByText("Start scan").click();
   const status = dialog.getByRole("status");
@@ -504,28 +495,24 @@ test("move between setup steps with their numbers", async ({ page }) => {
     dialog.getByRole("listitem").getByRole("button", { name });
   // Each step opens only once the ones before it are done.
   await expect(step("Servers")).toBeDisabled();
-  await expect(step("Options")).toBeDisabled();
   await connect(page);
   await expect(step("Servers")).toHaveAttribute("aria-current", "step");
-  await expect(step("Options")).toBeDisabled();
-  await dialog.getByLabel(/Games/).check();
+  await dialog.getByLabel(/Music/).check();
+  await dialog.getByRole("button", { name: "Limit to 100 members" }).click();
 
-  await step("Options").click();
-  await dialog.getByLabel("Members per server").fill("50");
   await step("Connect").click();
   await expect(dialog).toContainText("Connect your account");
-  // Going back keeps the connection, the selection and the options.
+  // Going back keeps the connection, the selection and the limit.
   await step("Servers").click();
-  await expect(dialog.getByLabel(/Games/)).toBeChecked();
-  await step("Options").click();
-  await expect(dialog.getByLabel("Members per server")).toHaveValue("50");
+  await expect(dialog.getByLabel(/Music/)).toBeChecked();
+  await expect(dialog).toContainText("Limited to 100 members");
 
   await page.evaluate(() => {
     (window as any).hold = true;
   });
   await dialog.getByText("Start scan").click();
   await expect(dialog.getByRole("status")).toContainText("Reading Music");
-  for (const name of ["Connect", "Servers", "Options"])
+  for (const name of ["Connect", "Servers"])
     await expect(step(name)).toBeDisabled();
 });
 
@@ -536,7 +523,6 @@ test("sign in to Discord and keep warnings on screen", async ({ page }) => {
   await signIn.click();
   await dialog.getByLabel(/Games/).check();
   expect(await page.evaluate(() => (window as any).signIn)).toBe(true);
-  await dialog.getByText("Continue").click();
   await page.evaluate(() => {
     (window as any).result = {
       message: "Scan complete. 3 profiles could not be read.",
@@ -583,7 +569,6 @@ test("stop a scan and return to setup", async ({ page }) => {
   const dialog = page.getByRole("dialog");
   await connect(page);
   await dialog.getByLabel(/Games/).check();
-  await dialog.getByText("Continue").click();
   await page.evaluate(() => {
     (window as any).hold = true;
   });
@@ -593,7 +578,7 @@ test("stop a scan and return to setup", async ({ page }) => {
   await expect(dialog).toContainText("Cancelled");
   expect(await page.evaluate(() => (window as any).cancelled)).toBe(2);
   await page.keyboard.press("Escape");
-  await expect(dialog).toContainText("Scan options");
+  await expect(dialog).toContainText("Choose servers");
 });
 
 const code = "123456789012345678/" + "0".repeat(32);

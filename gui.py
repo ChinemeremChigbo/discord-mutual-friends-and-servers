@@ -89,8 +89,7 @@ class Desktop:
         self._collection.forget_account()
 
     def scan_account(self, options):
-        save = self._results is not None and options.get("save")
-        return self._collection.scan_account(options, self._results_folder() if save else None)
+        return self._collection.scan_account(options, self._results_folder())
 
     def collection_status(self, job):
         return self._collection.poll(job)

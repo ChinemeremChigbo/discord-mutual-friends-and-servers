@@ -94,9 +94,9 @@ class ScanPaceTests(AccountCase):
         games.fetch_member_profile = fetch
         return tries
 
-    def scan(self, **changes):
+    def scan(self):
         self.connect()
-        return self.wait(self.api.scan_account({**self.options(), "servers": ["10"], **changes}))
+        return self.wait(self.api.scan_account(self.options(servers=["10"])))
 
     def test_brief_failure_is_tried_again_at_the_end(self):
         tries = self.crowd(4, lambda key, attempt: refusal(500) if key == 101 and attempt == 1 else None)
@@ -204,8 +204,9 @@ class ScanPaceTests(AccountCase):
             kwargs["report_progress"] = lambda *a, **k: (reports.append(k), report(*a, **k))
             original(client, **kwargs)
 
+        self.quick.stop()
         with patch.object(MyClient, "__init__", init), patch("core.asyncio.sleep", sleep):
-            result = self.scan(sleep=3)
+            result = self.scan()
         self.assertEqual([d for d in delays if d >= 1], [3, 6, 6, 6])
         self.assertIn(130.0, [r.get("wait") for r in reports])
         self.assertIsNone(reports[-1].get("wait"))

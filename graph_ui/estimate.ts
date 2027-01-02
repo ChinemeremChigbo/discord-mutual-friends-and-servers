@@ -1,9 +1,12 @@
 import type { Loading, Server } from "./storage";
 import { quantity } from "./ui";
 
-// The original app paused for five minutes after every 100 members.
+// The scanner's pace, as in pace.py: seconds between members, and a long pause after every batch.
+const DELAY = 3;
 export const BATCH = 100;
 export const PAUSE = 300;
+/** A profile request takes about this long on top of the delay, until the scan has measured it. */
+const REQUEST = 0.2;
 /** Warn about scans longer than this many seconds. */
 export const LONG = 3600;
 
@@ -40,7 +43,11 @@ export const people = (members: number) =>
  * How many members a scan should read, and about how long that takes. It can take longer if
  * Discord slows it down, or less if servers share members. Unknown sizes aren't counted.
  */
-export function estimate(servers: Server[], sleep: number, limit?: number) {
+export function estimate(
+  servers: Server[],
+  limit?: number,
+  each = DELAY + REQUEST,
+) {
   let members = 0,
     unknown = 0;
   for (const server of servers) {
@@ -49,12 +56,10 @@ export function estimate(servers: Server[], sleep: number, limit?: number) {
   }
   // The scanner pauses only if more members remain.
   const pauses = Math.floor(Math.max(0, members - 1) / BATCH);
-  const seconds = members * sleep + pauses * PAUSE;
+  const seconds = members * each + pauses * PAUSE;
   return { members, seconds, unknown };
 }
 
-/** A profile request takes about this long on top of the delay, until the scan has measured it. */
-export const REQUEST = 0.2;
 /** Getting a member list usually takes a few seconds. */
 const LISTING = 10;
 /** Discord has gone quiet if nobody new arrived in the list for this long. */
@@ -62,23 +67,18 @@ const QUIET = 10;
 const waiting = (status: Loading) => (status.quiet ?? 0) >= QUIET;
 
 /** Seconds left in a scan of these servers, in order. Null if there's nothing to go by yet. */
-export function timeLeft(
-  status: Loading,
-  servers: Server[],
-  sleep: number,
-  limit?: number,
-) {
-  const each = status.rate ?? sleep + REQUEST;
+export function timeLeft(status: Loading, servers: Server[], limit?: number) {
+  const each = status.rate ?? DELAY + REQUEST;
   const [current, ...rest] = servers.slice(status.done ?? 0);
   const later = rest.map((s) => ({ ...s, members: s.members ?? BATCH }));
   const listing = status.of === undefined;
-  const here = estimate(listing && current ? [current] : [], each, limit);
+  const here = estimate(listing && current ? [current] : [], limit, each);
   if (listing && (here.unknown || waiting(status))) return null;
 
   const asked = status.asked ?? 0;
   const remaining =
     (listing ? here.members : status.of! - (status.members ?? 0)) +
-    estimate(later, each, limit).members;
+    estimate(later, limit, each).members;
   // Pauses come after every 100 requests, whichever servers they were in.
   const due = listing && asked > 0 && asked % BATCH === 0 ? 1 : 0;
   const pauses =

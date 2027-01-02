@@ -1,11 +1,11 @@
 """Scan with the user's own account through core.MyClient, as the original app did."""
 import asyncio
-import math
 from pathlib import Path
 
 from output_paths import SERVER_INFO
 
-# The original desktop app used these fixed values.
+# Seconds between members, and a long pause after every 100. The time estimate uses the same values.
+SLEEP_TIME = 3
 PERIOD_MAX_MEMBERS = 100
 PAUSE_DURATION = 300
 
@@ -86,26 +86,14 @@ def account_servers(token, check_cancel=lambda: None):
     return servers
 
 
-def _number(value, message, minimum=0, exclusive=False):
-    valid = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-    if not valid or value < minimum or (exclusive and value == minimum):
-        raise ValueError(message)
-    return value
-
-
 def scan_account(token, options, folder, progress, check_cancel):
-    """Return the scan as (server_info, pictures, message, clean), saving it to folder if given."""
+    """Save the scan to folder. Return it as (server_info, pictures, message, clean)."""
     servers = options.get("servers")
     if not servers or not all(isinstance(key, str) and key.isdecimal() for key in servers):
         raise ValueError("Choose at least one server.")
-    sleep_time = _number(options.get("sleep"), "Enter a delay above 0 seconds.", exclusive=True)
-    timeout = _number(options.get("timeout"), "Enter a timeout of 0 seconds or more.")
     limit = options.get("maxMembers")
-    if limit is not None:
-        limit = int(_number(limit, "Enter a member limit of 1 or more.", minimum=1))
-    channels = options.get("channels")
-    if not isinstance(channels, list) or not all(isinstance(c, str) for c in channels):
-        raise ValueError("Enter channel names separated by commas.")
+    if limit is not None and (type(limit) is not int or limit < 1):
+        raise ValueError("Enter a member limit of 1 or more.")
 
     import aiohttp
     import discord
@@ -117,17 +105,16 @@ def scan_account(token, options, folder, progress, check_cancel):
     def make_client():
         nonlocal client
         client = MyClient(
-            sleep_time=sleep_time,
+            sleep_time=SLEEP_TIME,
             output_verbosity=2,
             print_info=False,
             write_to_json=False,
             output_path="",
             include_servers=servers,
-            include_channels=channels,
+            include_channels=[],
             max_members=limit or 2**63,
             period_max_members=PERIOD_MAX_MEMBERS,
             pause_duration=PAUSE_DURATION,
-            member_fetch_timeout=timeout,
             report_progress=progress,
         )
         return client
@@ -166,10 +153,9 @@ def scan_account(token, options, folder, progress, check_cancel):
     if client.stopped:
         kept = "1 member" if read == 1 else f"{read:,} members"
         done = f"Scan stopped early. {client.stopped} Kept the {kept} read so far."
-    message = f"{done} Use Export reports to save."
-    if client.stopped and folder is not None and (folder / SERVER_INFO).exists():
-        message += " Your saved files are unchanged."
-    elif folder is not None:
+    if client.stopped and (folder / SERVER_INFO).exists():
+        message = f"{done} Your saved files are unchanged. To save this too, open List and choose Export reports."
+    else:
         try:
             client.write_data_to_json(
                 info, client.get_friends(info), client.get_mutual_friends(info, 2),
@@ -178,7 +164,7 @@ def scan_account(token, options, folder, progress, check_cancel):
             message = f"{done} Saved your results in {folder.name}."
         except OSError:
             # Never lose a long scan to a full disk or read-only folder.
-            problems.append(f"Could not write to {folder.name}. Use Export reports to save.")
+            problems.append(f"Could not write to {folder.name}. To save, open List and choose Export reports.")
             message = done
     notes = []
     if client.pace.limits:

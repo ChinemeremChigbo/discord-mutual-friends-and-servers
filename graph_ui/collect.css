@@ -101,24 +101,6 @@ dialog:has(.collect) {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.scan-options {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 14px;
-}
-.collect label.scan-save {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  overflow-wrap: anywhere;
-}
-.collect .scan-save input {
-  width: 17px;
-  height: 17px;
-  margin: 0;
-  flex: none;
-  accent-color: var(--strong);
-}
 .guilds {
   margin-top: 8px;
   max-height: min(280px, 32vh);
@@ -235,6 +217,9 @@ dialog:has(.collect) {
   }
   .collect .collect-note {
     padding: 8px;
+  }
+  .guilds {
+    max-height: 21vh;
   }
 }
 @media (prefers-reduced-motion: reduce) {

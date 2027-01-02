@@ -13,16 +13,13 @@ export type CollectionOptions = {
   savedToken: boolean;
   /** The app still remembers a sign-in from since it was opened. */
   signedIn: boolean;
-  output: string | null;
+  /** The folder that scans are saved in. */
+  output: string;
   demo: boolean;
 };
 export type ScanOptions = {
   servers: string[];
-  channels: string[];
-  sleep: number;
-  timeout: number;
   maxMembers: number | null;
-  save: boolean;
 };
 export type Loading = {
   state: "running";

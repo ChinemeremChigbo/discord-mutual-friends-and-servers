@@ -95,6 +95,9 @@ class AccountCase(unittest.TestCase):
         saved = patch("desktop_collection.saved_token", return_value="")
         self.saved_token = saved.start()
         self.addCleanup(saved.stop)
+        self.quick = patch("account_collection.SLEEP_TIME", 0.001)
+        self.quick.start()
+        self.addCleanup(self.quick.stop)
 
     @staticmethod
     async def login(client, token):
@@ -118,8 +121,7 @@ class AccountCase(unittest.TestCase):
         return self.wait(self.api.connect_account("fake-account"))
 
     def options(self, **changes):
-        return dict(servers=["10", "20"], channels=[], sleep=0.001, timeout=0, maxMembers=None,
-                    save=True, **changes)
+        return {"servers": ["10", "20"], "maxMembers": None, **changes}
 
 
 class PictureTests(AccountCase):
@@ -143,7 +145,7 @@ class PictureTests(AccountCase):
 
         games.fetch_member_profile = count
         self.connect()
-        result = self.wait(self.api.scan_account({**self.options(), "servers": [str(games_id)]}))
+        result = self.wait(self.api.scan_account(self.options(servers=[str(games_id)])))
         self.assertEqual(result["state"], "complete", result)
         expected = {
             "people": {"sam#0": f"{sam_id}/" + "a" * 32, "ines#0": f"{ines_id}/" + "a" * 32},
@@ -263,7 +265,7 @@ class AccountTests(AccountCase):
         self.connect()
         statuses = []
         with patch.object(MyClient, "STALL", 0.3), patch.object(MyClient, "TICK", 0.02):
-            job = self.api.scan_account({**self.options(), "servers": ["10"]})
+            job = self.api.scan_account(self.options(servers=["10"]))
             for _ in range(500):
                 statuses.append(self.api.collection_status(job))
                 if statuses[-1]["state"] != "running":
@@ -302,7 +304,7 @@ class AccountTests(AccountCase):
 
     def test_measured_speed_carries_over_to_the_next_server(self):
         reports = []
-        scan_account("fake-account", self.options(), None,
+        scan_account("fake-account", self.options(), self.folder,
                      lambda *args, **details: reports.append((args[0], details.get("rate"))), lambda: None)
         self.assertEqual(reports[0], ("Games", None))
         self.assertGreater(next(rate for server, rate in reports if server == "Music"), 0)
@@ -338,14 +340,14 @@ class AccountTests(AccountCase):
 
         games.chunk = chunk
         self.connect()
-        result = self.wait(self.api.scan_account({**self.options(), "servers": ["10"]}))
+        result = self.wait(self.api.scan_account(self.options(servers=["10"])))
         self.assertEqual(set(json.loads(result["body"])["Games"]), {"sam#0", "alex#0"})
 
     def test_known_member_list_is_not_requested_again(self):
         # As in a real server of 16: listed while connecting, and a second request gets no list.
         self.guilds[10].chunked = True
         self.connect()
-        result = self.wait(self.api.scan_account({**self.options(), "servers": ["10"]}))
+        result = self.wait(self.api.scan_account(self.options(servers=["10"])))
         self.assertTrue(result["clean"], result)
         self.assertEqual(set(json.loads(result["body"])["Games"]), {"sam#0", "alex#0"})
         self.assertEqual(self.guilds[10].requested, [])
@@ -395,7 +397,7 @@ class AccountTests(AccountCase):
         games.members = crowd + games.members
         games.profiles.update({m.id: Fake(mutual_friends=[], mutual_guilds=[]) for m in crowd})
         self.connect()
-        options = {**self.options(), "servers": ["10"], "maxMembers": 5}
+        options = self.options(servers=["10"], maxMembers=5)
         info = json.loads(self.wait(self.api.scan_account(options))["body"])
         self.assertIn("sam#0", info["Games"])
         self.assertTrue(info["Games"]["sam#0"]["is_friend"])
@@ -405,20 +407,12 @@ class AccountTests(AccountCase):
         games = self.guilds[10]
         games.profiles = {**games.profiles, 3: discord.InvalidData("bad")}
         self.connect()
-        result = self.wait(self.api.scan_account({**self.options(), "save": False}))
+        result = self.wait(self.api.scan_account(self.options()))
         info = json.loads(result["body"])
         self.assertNotIn("alex#0", info["Games"])
         self.assertIn("alex#0", info["Music"])
         self.assertFalse(result["clean"])
         self.assertIn("1 profile could not be read", result["message"])
-        self.assertFalse(self.folder.exists())
-
-    def test_channels_and_missing_channels(self):
-        self.guilds[20].channels = []
-        self.connect()
-        self.wait(self.api.scan_account({**self.options(), "channels": ["general"]}))
-        self.assertEqual(self.guilds[10].requested, [self.guilds[10].channels])
-        self.assertEqual(self.guilds[20].requested, [None])
 
     def test_empty_scan_keeps_saved_files(self):
         self.folder.mkdir()
@@ -441,7 +435,8 @@ class AccountTests(AccountCase):
 
     def test_cancel_during_delay_disconnects(self):
         self.connect()
-        job = self.api.scan_account({**self.options(), "sleep": 60})
+        self.quick.stop()
+        job = self.api.scan_account(self.options())
         for _ in range(200):
             if self.api.collection_status(job).get("of"):
                 break
@@ -703,8 +698,8 @@ print(json.dumps({"result": {"browser_path": str(copy / "chrome"), "driver_path"
 
     def test_invalid_options(self):
         self.connect()
-        for change in ({"sleep": 0}, {"timeout": -1}, {"maxMembers": 0}, {"servers": []}):
-            result = self.wait(self.api.scan_account({**self.options(), **change}))
+        for change in ({"maxMembers": 0}, {"maxMembers": "9"}, {"servers": []}):
+            result = self.wait(self.api.scan_account(self.options(**change)))
             self.assertEqual(result["state"], "error", change)
 
     def test_same_named_servers_stay_separate_and_ready_runs_once(self):
